@@ -13,6 +13,7 @@ from django.db.models import Sum, Count, Avg
 from decimal import Decimal
 from datetime import date
 from apps.users.models import Client
+from apps.notifications.tasks import send_notification
 
 
 class BookingViewSet(ModelViewSet):
@@ -37,11 +38,15 @@ class BookingViewSet(ModelViewSet):
         with transaction.atomic():
             booking = serializer.save(client=self.request.user)
 
-            create_notification(
+            notification = create_notification(
                 recipient=self.request.user,
                 booking=booking,
                 notification_type=Notification.NotificationType.BOOKING_CREATED,
                 message="Ваша запись создана",
+            )
+
+            transaction.on_commit(
+                lambda: send_notification.delay(str(notification.id))
             )
 
     @action(detail=True, methods=['post'], permission_classes=[IsCosmetologist])
@@ -54,11 +59,15 @@ class BookingViewSet(ModelViewSet):
                 )
             booking.status = Booking.Status.CONFIRMED
             booking.save(update_fields=["status", "updated_at"])
-            create_notification(
+            notification = create_notification(
                 recipient=booking.client,
                 booking=booking,
                 notification_type=Notification.NotificationType.BOOKING_CONFIRMED,
-                message="Ваша запись подтведжена."
+                message="Ваша запись подтверждена.",
+            )
+
+            transaction.on_commit(
+                lambda: send_notification.delay(str(notification.id))
             )
 
         return Response(status=status.HTTP_200_OK)
@@ -73,11 +82,15 @@ class BookingViewSet(ModelViewSet):
                 )
             booking.status = Booking.Status.CANCELLED
             booking.save(update_fields=["status", "updated_at"])
-            create_notification(
+            notification = create_notification(
                 recipient=booking.client,
                 booking=booking,
                 notification_type=Notification.NotificationType.BOOKING_CANCELLED,
-                message="Ваша запись отменена."
+                message="Ваша запись отменена.",
+            )
+
+            transaction.on_commit(
+                lambda: send_notification.delay(str(notification.id))
             )
 
         return Response(status=status.HTTP_204_NO_CONTENT)
