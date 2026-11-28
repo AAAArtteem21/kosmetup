@@ -27,6 +27,7 @@ INSTALLED_APPS = [
     'django.contrib.staticfiles',
     "rest_framework",
     "rest_framework_simplejwt",
+    "django_celery_beat",
     "apps.users",
     "apps.services",
     "apps.schedule",
