@@ -3,7 +3,7 @@ from apps.notifications.models import Notification
 from django.conf import settings
 from django.utils import timezone
 from datetime import timedelta, datetime
-from django.db import transaction
+from django.db import transaction, IntegrityError
 from django.db.models import Q
 from django.core.mail import send_mail
 from apps.bookings.models import Booking
@@ -108,28 +108,30 @@ def create_booking_reminders():
             )
         )
 
+    reminders_created = 0
+
     for booking in bookings:
-        with transaction.atomic():
-            reminder_exists = Notification.objects.filter(
-                booking=booking,
-                type=Notification.NotificationType.REMINDER,
-            ).exists()
-
-            if reminder_exists:
-                continue
-
-            notification = create_notification(
-                recipient=booking.client,
-                booking=booking,
-                notification_type=Notification.NotificationType.REMINDER,
-                message=(
-                    f"Напоминаем: завтра у вас запись на "
-                    f"{booking.start_time.strftime('%H:%M')}."
-                ),
-            )
-
-            transaction.on_commit(
-                lambda notification_id=notification.id: (
-                    send_notification.delay(str(notification_id))
+        try:
+            with transaction.atomic():
+                notification = create_notification(
+                    recipient=booking.client,
+                    booking=booking,
+                    notification_type=Notification.NotificationType.BOOKING_REMINDER,
+                    message=(
+                        f"Напоминаем: завтра у вас запись на "
+                        f"{booking.start_time.strftime('%H:%M')}."
+                    ),
                 )
-            )
+
+                transaction.on_commit(
+                    lambda notification_id=notification.id: (
+                        send_notification.delay(str(notification_id))
+                    )
+                )
+
+                reminders_created += 1
+
+        except IntegrityError:
+            continue
+
+    return f"Created {reminders_created} booking reminders"
