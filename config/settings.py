@@ -136,3 +136,11 @@ MAILERS = {
     },
 }
 DEFAULT_FROM_EMAIL = "noreply@kosmetup.com"
+
+
+CELERY_BEAT_SCHEDULE = {
+    "create-booking-reminders-every-5-minutes": {
+        "task": "apps.notifications.tasks.create_booking_reminders",
+        "schedule": 300.0,
+    },
+}

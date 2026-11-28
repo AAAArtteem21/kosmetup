@@ -2,8 +2,13 @@ from celery import shared_task
 from apps.notifications.models import Notification
 from django.conf import settings
 from django.utils import timezone
-
+from datetime import timedelta, datetime
+from django.db import transaction
+from django.db.models import Q
 from django.core.mail import send_mail
+from apps.bookings.models import Booking
+from apps.notifications.models import Notification
+from apps.notifications.services import create_notification
 
 
 @shared_task(
@@ -71,3 +76,60 @@ def send_notification(self, notification_id):
     ])
 
     return "Notification sent successfully"
+
+
+@shared_task
+def create_booking_reminders():
+    now = timezone.localtime()
+    target = now + timedelta(hours=24)
+
+    start_datetime = target - timedelta(minutes=5)
+    end_datetime = target + timedelta(minutes=5)
+
+    bookings = Booking.objects.filter(
+        status=Booking.Status.CONFIRMED,
+    )
+
+    if start_datetime.date() == end_datetime.date():
+        bookings = bookings.filter(
+            date=start_datetime.date(),
+            start_time__gte=start_datetime.time(),
+            start_time__lte=end_datetime.time(),
+        )
+    else:
+        bookings = bookings.filter(
+            Q(
+                date=start_datetime.date(),
+                start_time__gte=start_datetime.time(),
+            )
+            | Q(
+                date=end_datetime.date(),
+                start_time__lte=end_datetime.time(),
+            )
+        )
+
+    for booking in bookings:
+        with transaction.atomic():
+            reminder_exists = Notification.objects.filter(
+                booking=booking,
+                type=Notification.NotificationType.REMINDER,
+            ).exists()
+
+            if reminder_exists:
+                continue
+
+            notification = create_notification(
+                recipient=booking.client,
+                booking=booking,
+                notification_type=Notification.NotificationType.REMINDER,
+                message=(
+                    f"Напоминаем: завтра у вас запись на "
+                    f"{booking.start_time.strftime('%H:%M')}."
+                ),
+            )
+
+            transaction.on_commit(
+                lambda notification_id=notification.id: (
+                    send_notification.delay(str(notification_id))
+                )
+            )
