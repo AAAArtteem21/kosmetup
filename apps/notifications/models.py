@@ -2,6 +2,7 @@ from django.db import models
 import uuid
 from apps.users.models import Client
 from apps.bookings.models import Booking
+from django.db.models import Q
 
 class Notification(models.Model):
     class NotificationType(models.TextChoices):
@@ -27,7 +28,7 @@ class Notification(models.Model):
     )
     recipient = models.ForeignKey(Client, on_delete=models.PROTECT, related_name="notifications")
     booking = models.ForeignKey(Booking, on_delete=models.PROTECT, related_name="notifications")
-    notification_type=models.CharField(max_length=20, choices=NotificationType.choices)
+    notification_type = models.CharField(max_length=20, choices=NotificationType.choices)
     message = models.TextField()
     last_error = models.TextField(blank=True)
     is_read = models.BooleanField(default=False)
@@ -38,3 +39,14 @@ class Notification(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+
+        constraints = [
+            models.UniqueConstraint(
+                fields=["booking", "notification_type"],
+                condition=Q(
+                    notification_type="booking_reminder"
+                ),
+                name="unique_booking_reminder",
+            ),
+        ]
+
