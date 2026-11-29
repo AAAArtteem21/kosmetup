@@ -21,8 +21,19 @@ class BookingViewSet(ModelViewSet):
     http_method_names = ["get", "post", "put", "patch", "head", "options"]
 
     def get_permissions(self):
-        if self.action in ["update", "partial_update"]:
+        cosmetologist_actions = [
+            "update",
+            "partial_update",
+            "confirm",
+            "complete",
+            "statistics",
+            "popular_services",
+            "revenue",
+        ]
+
+        if self.action in cosmetologist_actions:
             return [IsCosmetologist()]
+
         return [IsAuthenticated()]
 
     def get_queryset(self):
