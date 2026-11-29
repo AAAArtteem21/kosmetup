@@ -10,7 +10,9 @@ from apps.services.models import Service
 from datetime import date as date_type
 from rest_framework.response import Response
 from datetime import datetime, timedelta
+from drf_spectacular.utils import OpenApiParameter, OpenApiTypes, extend_schema
 from apps.bookings.models import Booking
+from .serializers import AvailabilityResponseSerializer
 
 
 class ScheduleViewSet(ModelViewSet):
@@ -61,6 +63,23 @@ class ScheduleExceptionViewSet(ModelViewSet):
 class AvailabilityView(APIView):
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="date",
+                type=OpenApiTypes.DATE,
+                location=OpenApiParameter.QUERY,
+                required=True,
+            ),
+            OpenApiParameter(
+                name="service",
+                type=OpenApiTypes.UUID,
+                location=OpenApiParameter.QUERY,
+                required=True,
+            ),
+        ],
+        responses={200: AvailabilityResponseSerializer},
+    )
     def get(self, request):
         date = request.query_params.get("date")
         service_id = request.query_params.get("service")

@@ -18,6 +18,7 @@ from apps.notifications.tasks import send_notification
 
 
 class BookingViewSet(ModelViewSet):
+    queryset = Booking.objects.all()
     serializer_class = BookingSerializer
     http_method_names = ["get", "post", "put", "patch", "head", "options"]
 

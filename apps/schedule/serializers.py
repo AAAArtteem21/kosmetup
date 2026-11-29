@@ -4,6 +4,13 @@ from rest_framework.exceptions import ValidationError
 from django.utils import timezone
 
 
+class AvailabilityResponseSerializer(serializers.Serializer):
+    slots = serializers.ListField(
+        child=serializers.TimeField(format="%H:%M"),
+        read_only=True,
+    )
+
+
 class ScheduleSerializer(serializers.ModelSerializer):
     class Meta:
         model = Schedule

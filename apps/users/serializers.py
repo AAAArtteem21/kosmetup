@@ -32,3 +32,9 @@ class ClientSerializer(serializers.ModelSerializer):
         model = Client
         fields = ("id", "username", "email", "first_name", "last_name", "role", "created_at")
         read_only_fields = fields
+
+
+class RegistrationResponseSerializer(serializers.Serializer):
+    user = ClientSerializer(read_only=True)
+    refresh = serializers.CharField(read_only=True)
+    access = serializers.CharField(read_only=True)

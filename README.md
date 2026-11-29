@@ -78,6 +78,8 @@ Docker Compose runs the Django API, PostgreSQL, Redis, a Celery worker, and Cele
 3. Open the API at `http://localhost:8000` and the Django admin at `http://localhost:8000/admin/`.
 4. Create an admin account with `docker compose exec web python manage.py createsuperuser`.
 
+The OpenAPI schema is available at `/api/schema/`, Swagger UI at `/api/docs/`, and ReDoc at `/api/redoc/`.
+
 View application and background task logs with `docker compose logs -f web worker beat`. `docker compose down` stops the services and preserves database data in named volumes. The Compose defaults are for local development; production must provide a strong secret, a unique database password, the public host name, and SMTP settings.
 
 ## CI/CD
@@ -88,6 +90,5 @@ The workflow delivers a versioned image; rolling it out to a server requires dep
 
 ## Planned Improvements
 
-- API documentation with OpenAPI / Swagger.
 - Performance optimization.
 - Production deployment.

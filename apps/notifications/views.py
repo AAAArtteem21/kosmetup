@@ -8,6 +8,7 @@ from rest_framework.response import Response
 
 
 class NotificationViewset(ReadOnlyModelViewSet):
+    queryset = Notification.objects.all()
     serializer_class = NotificationSerializer
     permission_classes = [IsAuthenticated]
 
