@@ -1,6 +1,6 @@
 from rest_framework.viewsets import ModelViewSet
 from .serializers import BookingSerializer
-from apps.services.permissions import IsCosmetologist
+from apps.services.permissions import IsCosmetologist, IsClient
 from rest_framework.permissions import IsAuthenticated
 from .models import Booking
 from rest_framework import serializers, status
@@ -33,6 +33,9 @@ class BookingViewSet(ModelViewSet):
 
         if self.action in cosmetologist_actions:
             return [IsCosmetologist()]
+
+        if self.action == "create":
+            return [IsClient()]
 
         return [IsAuthenticated()]
 

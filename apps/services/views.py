@@ -4,7 +4,8 @@ from rest_framework.viewsets import ModelViewSet
 from rest_framework.permissions import IsAuthenticated
 from .models import Service
 from .permissions import IsCosmetologist
-
+from rest_framework.response import Response
+from rest_framework import status
 
 
 class ServiceViewset(ModelViewSet):
@@ -18,7 +19,7 @@ class ServiceViewset(ModelViewSet):
     def destroy(self, request, *args, **kwargs):
         service = self.get_object()
         service.is_active = False
-        service.save()
+        service.save(update_fields=["is_active", "updated_at"])
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     def get_queryset(self):
