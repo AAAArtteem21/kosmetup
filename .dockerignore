@@ -1,0 +1,14 @@
+.git
+.github
+.venv
+venv
+.runtime
+.uv-cache
+__pycache__
+*.py[cod]
+.env
+.env.*
+!.env.example
+.pytest_cache
+staticfiles
+db.sqlite3

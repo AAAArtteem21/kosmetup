@@ -1,6 +1,14 @@
 __pycache__/
 *.pyc
 .env
+.env.*
+!.env.example
 .vscode/
 .idea/
-,venv/
+venv/
+.venv/
+.runtime/
+.uv-cache/
+staticfiles/
+.pytest_cache/
+db.sqlite3
