@@ -43,6 +43,10 @@ class BookingSerializer(serializers.ModelSerializer):
             date = validated_data["date"]
             start_datetime = datetime.combine(date, start_time)
             end_datetime = start_datetime + timedelta(minutes=duration_minutes)
+            if end_datetime.date() != date:
+                raise serializers.ValidationError({
+                    "start_time": "Booking cannot cross midnight."
+                })
             end_time = end_datetime.time()
             self.validate_working_hours(date, start_time, end_time)
             self.validate_booking_conflicts(date, start_time, end_time)
@@ -118,8 +122,13 @@ class BookingSerializer(serializers.ModelSerializer):
         return service
 
     def validate(self, attrs):
-        date = attrs.get("date")
-        start_time = attrs.get("start_time")
+        date = attrs.get("date", self.instance.date if self.instance else None)
+        start_time = attrs.get(
+            "start_time", self.instance.start_time if self.instance else None
+        )
+
+        if date is None or start_time is None:
+            return attrs
 
         if date < timezone.localdate():
             raise serializers.ValidationError({

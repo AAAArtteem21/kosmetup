@@ -6,6 +6,7 @@ from .models import Booking
 from rest_framework import serializers, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
+from django.shortcuts import get_object_or_404
 from apps.notifications.services import create_notification
 from apps.notifications.models import Notification
 from django.db import transaction
@@ -66,7 +67,9 @@ class BookingViewSet(ModelViewSet):
     @action(detail=True, methods=['post'], permission_classes=[IsCosmetologist])
     def confirm(self, request, pk=None):
         with transaction.atomic():
-            booking = self.get_queryset().select_for_update().get(pk=pk)
+            booking = get_object_or_404(
+                self.get_queryset().select_for_update(), pk=pk
+            )
             if booking.status != Booking.Status.PENDING:
                 raise serializers.ValidationError(
                     "You cannot confirm a booking that is not pending."
@@ -89,7 +92,9 @@ class BookingViewSet(ModelViewSet):
     @action(detail=True, methods=['post'], permission_classes=[IsAuthenticated])
     def cancel(self, request, pk=None):
         with transaction.atomic():
-            booking = self.get_queryset().select_for_update().get(pk=pk)
+            booking = get_object_or_404(
+                self.get_queryset().select_for_update(), pk=pk
+            )
             if booking.status == Booking.Status.COMPLETED or booking.status == Booking.Status.CANCELLED:
                 raise serializers.ValidationError(
                     "You cannot cancel a booking in status completed or cancelled"
@@ -112,7 +117,9 @@ class BookingViewSet(ModelViewSet):
     @action(detail=True, methods=['post'], permission_classes=[IsCosmetologist])
     def complete(self, request, pk=None):
         with transaction.atomic():
-            booking = self.get_queryset().select_for_update().get(pk=pk)
+            booking = get_object_or_404(
+                self.get_queryset().select_for_update(), pk=pk
+            )
             if booking.status != Booking.Status.CONFIRMED:
                 raise serializers.ValidationError(
                     "You can complete only a confirmed booking."

@@ -1,5 +1,6 @@
 from rest_framework.routers import DefaultRouter
-from .views import ScheduleViewSet
+from django.urls import path
+from .views import AvailabilityView, ScheduleExceptionViewSet, ScheduleViewSet
 
 router = DefaultRouter()
 
@@ -8,5 +9,10 @@ router.register(
     ScheduleViewSet,
     basename="schedule",
 )
+router.register(
+    r"exceptions",
+    ScheduleExceptionViewSet,
+    basename="schedule-exception",
+)
 
-urlpatterns = router.urls
+urlpatterns = [path("availability/", AvailabilityView.as_view(), name="availability")] + router.urls
