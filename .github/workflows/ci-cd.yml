@@ -22,13 +22,13 @@ jobs:
       postgres:
         image: postgres:17
         env:
-          POSTGRES_DB: kosmetup
+          POSTGRES_DB: zakolyuka
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U postgres -d kosmetup"
+          --health-cmd "pg_isready -U postgres -d zakolyuka"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -46,7 +46,7 @@ jobs:
       DEBUG: "False"
       ALLOWED_HOSTS: localhost,127.0.0.1
       DB_ENGINE: django.db.backends.postgresql
-      DB_NAME: kosmetup
+      DB_NAME: zakolyuka
       DB_USER: postgres
       DB_PASSWORD: postgres
       DB_HOST: localhost
@@ -62,23 +62,48 @@ jobs:
         with:
           python-version: "3.13"
           cache: pip
-          cache-dependency-path: requirements.txt
+          cache-dependency-path: backend/requirements.txt
 
       - name: Install dependencies
-        run: python -m pip install -r requirements.txt
+        run: python -m pip install -r backend/requirements.txt
 
       - name: Check Django configuration
+        working-directory: backend
         run: python manage.py check
 
       - name: Check migrations
+        working-directory: backend
         run: python manage.py makemigrations --check --dry-run
 
       - name: Run tests
+        working-directory: backend
         run: python manage.py test
+
+  frontend:
+    name: Build Vue frontend
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Build frontend
+        working-directory: frontend
+        run: npm run build
 
   container:
     name: Build and publish container
-    needs: test
+    needs: [test, frontend]
     runs-on: ubuntu-latest
     permissions:
       contents: read

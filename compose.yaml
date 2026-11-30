@@ -3,9 +3,9 @@ x-app-environment: &app-environment
   DEBUG: ${DJANGO_DEBUG:-False}
   ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1}
   DB_ENGINE: django.db.backends.postgresql
-  DB_NAME: ${DB_NAME:-kosmetup}
+  DB_NAME: ${DB_NAME:-zakolyuka}
   DB_USER: ${DB_USER:-postgres}
-  DB_PASSWORD: ${DB_PASSWORD:-kosmetup_dev_password}
+  DB_PASSWORD: ${DB_PASSWORD:-zakolyuka_dev_password}
   DB_HOST: db
   DB_PORT: 5432
   CELERY_BROKER_URL: redis://redis:6379/0
@@ -17,19 +17,19 @@ x-app-environment: &app-environment
   EMAIL_HOST_PASSWORD: ${EMAIL_HOST_PASSWORD:-}
   EMAIL_USE_TLS: ${EMAIL_USE_TLS:-False}
   EMAIL_USE_SSL: ${EMAIL_USE_SSL:-False}
-  DEFAULT_FROM_EMAIL: ${DEFAULT_FROM_EMAIL:-noreply@kosmetup.com}
+  DEFAULT_FROM_EMAIL: ${DEFAULT_FROM_EMAIL:-hello@zakolyuka.com}
 
 services:
   db:
     image: postgres:17-alpine
     environment:
-      POSTGRES_DB: ${DB_NAME:-kosmetup}
+      POSTGRES_DB: ${DB_NAME:-zakolyuka}
       POSTGRES_USER: ${DB_USER:-postgres}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-kosmetup_dev_password}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-zakolyuka_dev_password}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-postgres} -d ${DB_NAME:-kosmetup}"]
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-postgres} -d ${DB_NAME:-zakolyuka}"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -48,7 +48,9 @@ services:
     restart: unless-stopped
 
   migrate:
-    build: .
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
     command: sh -c "python manage.py migrate --noinput && python manage.py collectstatic --noinput"
     environment: *app-environment
     depends_on:
@@ -58,9 +60,12 @@ services:
         condition: service_healthy
     volumes:
       - static_data:/app/staticfiles
+      - media_data:/app/media
 
   web:
-    build: .
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
     command: ["gunicorn", "config.wsgi:application", "--bind=0.0.0.0:8000", "--workers=3", "--access-logfile=-", "--error-logfile=-"]
     environment: *app-environment
     depends_on:
@@ -70,6 +75,7 @@ services:
       - "${WEB_PORT:-8000}:8000"
     volumes:
       - static_data:/app/staticfiles:ro
+      - media_data:/app/media
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/admin/login/', timeout=3)"]
       interval: 15s
@@ -78,8 +84,21 @@ services:
       start_period: 15s
     restart: unless-stopped
 
+  frontend:
+    build: ./frontend
+    depends_on:
+      web:
+        condition: service_healthy
+    ports:
+      - "${FRONTEND_PORT:-8080}:80"
+    volumes:
+      - media_data:/usr/share/nginx/html/media:ro
+    restart: unless-stopped
+
   worker:
-    build: .
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
     command: ["celery", "-A", "config", "worker", "--loglevel=info"]
     environment: *app-environment
     depends_on:
@@ -88,7 +107,9 @@ services:
     restart: unless-stopped
 
   beat:
-    build: .
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
     command: ["celery", "-A", "config", "beat", "--loglevel=info"]
     environment: *app-environment
     depends_on:
@@ -100,3 +121,4 @@ volumes:
   postgres_data:
   redis_data:
   static_data:
+  media_data:

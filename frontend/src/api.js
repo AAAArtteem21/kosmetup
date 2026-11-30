@@ -1,0 +1,82 @@
+const API_ROOT = '/api'
+const ACCESS_KEY = 'zakolyuka.access'
+const REFRESH_KEY = 'zakolyuka.refresh'
+
+function saveTokens({ access, refresh }) {
+  if (access) localStorage.setItem(ACCESS_KEY, access)
+  if (refresh) localStorage.setItem(REFRESH_KEY, refresh)
+}
+
+// Preserve an existing session created before switching to persistent storage.
+for (const key of [ACCESS_KEY, REFRESH_KEY]) {
+  const legacyToken = sessionStorage.getItem(key)
+  if (legacyToken && !localStorage.getItem(key)) localStorage.setItem(key, legacyToken)
+  sessionStorage.removeItem(key)
+}
+
+export function clearTokens() {
+  localStorage.removeItem(ACCESS_KEY)
+  localStorage.removeItem(REFRESH_KEY)
+}
+
+let refreshInFlight
+async function refreshAccessToken() {
+  const refresh = localStorage.getItem(REFRESH_KEY)
+  if (!refresh) return false
+  if (!refreshInFlight) {
+    refreshInFlight = fetch(`${API_ROOT}/auth/token/refresh/`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refresh }),
+    }).then(async (response) => {
+      if (!response.ok) return false
+      const tokens = await response.json()
+      saveTokens({ access: tokens.access, refresh: tokens.refresh || refresh })
+      return true
+    }).catch(() => false).finally(() => { refreshInFlight = null })
+  }
+  return refreshInFlight
+}
+
+export async function apiRequest(path, options = {}, canRefresh = true) {
+  const headers = new Headers(options.headers || {})
+  if (options.body && !(options.body instanceof FormData)) headers.set('Content-Type', 'application/json')
+  const access = localStorage.getItem(ACCESS_KEY)
+  if (access) headers.set('Authorization', `Bearer ${access}`)
+
+  const response = await fetch(`${API_ROOT}${path}`, { ...options, headers })
+  if (response.status === 401 && canRefresh && await refreshAccessToken()) {
+    return apiRequest(path, options, false)
+  }
+
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}))
+    const detail = data.detail || data.non_field_errors?.[0] || Object.values(data).flat()[0]
+    const error = new Error(typeof detail === 'string' ? detail : `Ошибка API (${response.status})`)
+    error.status = response.status
+    error.data = data
+    throw error
+  }
+  if (response.status === 204) return null
+  return response.json()
+}
+
+export async function signIn(username, password) {
+  const tokens = await apiRequest('/auth/token/', {
+    method: 'POST', body: JSON.stringify({ username, password }),
+  }, false)
+  saveTokens(tokens)
+  return apiRequest('/auth/me/')
+}
+
+export async function signUp(payload) {
+  const result = await apiRequest('/auth/register/', {
+    method: 'POST', body: JSON.stringify(payload),
+  }, false)
+  saveTokens(result)
+  return result.user
+}
+
+export function hasSession() {
+  return Boolean(localStorage.getItem(ACCESS_KEY) || localStorage.getItem(REFRESH_KEY))
+}

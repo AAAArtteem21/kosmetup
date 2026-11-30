@@ -4,6 +4,10 @@
 venv
 .runtime
 .uv-cache
+.agents
+frontend/node_modules
+frontend/dist
+frontend/.npm-cache
 __pycache__
 *.py[cod]
 .env
@@ -11,4 +15,5 @@ __pycache__
 !.env.example
 .pytest_cache
 staticfiles
+media
 db.sqlite3
