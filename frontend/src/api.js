@@ -58,7 +58,9 @@ export async function apiRequest(path, options = {}, canRefresh = true) {
     throw error
   }
   if (response.status === 204) return null
-  return response.json()
+  const body = await response.text()
+  if (!body.trim()) return null
+  return JSON.parse(body)
 }
 
 export async function signIn(username, password) {

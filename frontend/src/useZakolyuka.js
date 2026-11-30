@@ -30,6 +30,7 @@ function resultList(value) {
 }
 
 export function useZakolyuka() {
+  let availabilityRequestId = 0
   const isStaff = window.location.pathname.replace(/\/+$/, '') === '/staff'
   const todayDate = localDate()
   const authReady = ref(false)
@@ -56,8 +57,15 @@ export function useZakolyuka() {
   const portfolioPreview = ref(null)
   const portfolioBusy = ref(false)
   const statistics = ref({})
+  const monthlyStatistics = ref({})
   const revenue = ref({})
+  const overviewRevenue = ref({})
   const popularServiceStats = ref([])
+  const statsPeriod = ref('month')
+  const revenueChart = ref({ labels: [], values: [] })
+  const clientSearch = ref('')
+  const selectedClient = ref(null)
+  const bookingBusy = ref(false)
   const availableSlots = ref([])
   const selectedDate = ref(localDate(new Date(Date.now() + 86400000)))
   const selectedTime = ref('')
@@ -126,12 +134,69 @@ export function useZakolyuka() {
   const clients = computed(() => {
     const byClient = new Map()
     for (const booking of bookings.value) {
-      const item = byClient.get(booking.client) || { id: booking.client, name: booking.client_name || 'Клиент', visits: 0 }
+      const item = byClient.get(booking.client) || {
+        id: booking.client,
+        name: booking.client_name || 'Клиент',
+        email: booking.client_email || '',
+        careNotes: booking.client_care_notes || '',
+        visits: 0,
+        history: [],
+        lastVisit: booking.date,
+        contact: '',
+      }
       item.visits += 1
+      item.history.push({ ...booking, dateLabel: displayDate(booking.date), serviceName: services.value.find((service) => service.id === booking.service)?.title || 'Услуга' })
+      if (booking.date > item.lastVisit) item.lastVisit = booking.date
+      if (!item.careNotes && booking.client_care_notes) item.careNotes = booking.client_care_notes
+      if (!item.contact && booking.contact_value) item.contact = `${booking.contact_method === 'instagram' ? 'Instagram' : 'Telegram'}: ${booking.contact_value}`
       byClient.set(booking.client, item)
     }
-    return [...byClient.values()].sort((a, b) => b.visits - a.visits)
+    return [...byClient.values()].map((client) => ({
+      ...client,
+      lastVisitLabel: displayDate(client.lastVisit),
+      history: client.history.sort((a, b) => `${b.date} ${b.start_time}`.localeCompare(`${a.date} ${a.start_time}`)),
+    })).sort((a, b) => b.visits - a.visits)
   })
+  const filteredClients = computed(() => {
+    const query = clientSearch.value.trim().toLocaleLowerCase('ru-RU')
+    if (!query) return clients.value
+    return clients.value.filter((client) => [client.name, client.email, client.contact, client.careNotes].join(' ').toLocaleLowerCase('ru-RU').includes(query))
+  })
+
+  function analyticsRange() {
+    const end = new Date()
+    const start = new Date(end)
+    if (statsPeriod.value === 'week') start.setDate(start.getDate() - 6)
+    else if (statsPeriod.value === 'month') start.setDate(1)
+    else if (statsPeriod.value === 'quarter') start.setMonth(start.getMonth() - 2, 1)
+    else start.setMonth(0, 1)
+    return { from: localDate(start), to: localDate(end) }
+  }
+
+  async function loadAnalytics() {
+    if (!isStaff || !user.value) return
+    const { from, to } = analyticsRange()
+    const params = `date_from=${from}&date_to=${to}`
+    const [statsData, revenueData, popularData, chartData] = await Promise.all([
+      apiRequest(`/bookings/bookings/statistics/?${params}`),
+      apiRequest(`/bookings/bookings/revenue/?${params}`),
+      apiRequest(`/bookings/bookings/popular_services/?${params}`),
+      apiRequest(`/bookings/bookings/revenue_chart/?${params}`),
+    ])
+    monthlyStatistics.value = statsData
+    revenue.value = revenueData
+    popularServiceStats.value = resultList(popularData)
+    revenueChart.value = chartData
+  }
+
+  async function loadOverviewRevenue() {
+    if (!isStaff || !user.value) return
+    const today = localDate()
+    const monthStart = `${today.slice(0, 7)}-01`
+    overviewRevenue.value = await apiRequest(
+      `/bookings/bookings/revenue/?date_from=${monthStart}&date_to=${today}`,
+    )
+  }
   const popularServices = computed(() => {
     if (!popularServiceStats.value.length) return services.value.slice(0, 4)
     return popularServiceStats.value.map((entry) => {
@@ -182,23 +247,19 @@ export function useZakolyuka() {
       }
 
       if (isStaff) {
-        const monthStart = `${localDate().slice(0, 7)}-01`
-        const [statsData, revenueData, scheduleData, exceptionData, popularData, certificateData, portfolioData] = await Promise.all([
+        const [statsData, scheduleData, exceptionData, certificateData, portfolioData] = await Promise.all([
           apiRequest('/bookings/bookings/statistics/'),
-          apiRequest(`/bookings/bookings/revenue/?date_from=${monthStart}&date_to=${localDate()}`),
           apiRequest('/schedule/schedule/'),
           apiRequest('/schedule/exceptions/'),
-          apiRequest('/bookings/bookings/popular_services/'),
           apiRequest('/gift-certificates/certificates/'),
           apiRequest('/portfolio/works/'),
         ])
         statistics.value = statsData
-        revenue.value = revenueData
         schedules.value = resultList(scheduleData)
         exceptions.value = resultList(exceptionData)
-        popularServiceStats.value = resultList(popularData)
         certificateOrders.value = resultList(certificateData)
         portfolioWorks.value = resultList(portfolioData)
+        await Promise.all([loadAnalytics(), loadOverviewRevenue()])
       } else {
         const [notificationData, certificateData, portfolioData] = await Promise.all([
           apiRequest('/notifications/notification/'),
@@ -222,18 +283,21 @@ export function useZakolyuka() {
 
   async function loadAvailability() {
     if (!selectedServiceId.value || !selectedDate.value || !bookingOpen.value) return
+    const requestId = ++availabilityRequestId
     availabilityLoading.value = true
     pageError.value = ''
     try {
       const query = new URLSearchParams({ date: selectedDate.value, service: selectedServiceId.value })
       const result = await apiRequest(`/schedule/availability/?${query}`)
+      if (requestId !== availabilityRequestId) return
       availableSlots.value = result.slots || []
       if (!availableSlots.value.includes(selectedTime.value)) selectedTime.value = availableSlots.value[0] || ''
     } catch (error) {
+      if (requestId !== availabilityRequestId) return
       availableSlots.value = []
       pageError.value = error.message || 'Не удалось загрузить свободное время.'
     } finally {
-      availabilityLoading.value = false
+      if (requestId === availabilityRequestId) availabilityLoading.value = false
     }
   }
 
@@ -273,10 +337,12 @@ export function useZakolyuka() {
   }
 
   async function book() {
+    if (bookingBusy.value) return
     if (!selectedService.value || !selectedTime.value || !bookingContactValue.value.trim()) {
       showToast("\u0412\u044b\u0431\u0435\u0440\u0438\u0442\u0435 \u0443\u0441\u043b\u0443\u0433\u0443, \u0432\u0440\u0435\u043c\u044f \u0438 \u0443\u043a\u0430\u0436\u0438\u0442\u0435 Instagram \u0438\u043b\u0438 Telegram")
       return
     }
+    bookingBusy.value = true
     try {
       if ((profileForm.value.care_notes || '') !== (user.value?.care_notes || '')) {
         const updated = await apiRequest('/auth/me/', { method: 'PATCH', body: JSON.stringify({ care_notes: profileForm.value.care_notes || '' }) })
@@ -291,7 +357,13 @@ export function useZakolyuka() {
       await loadDashboard()
       showToast("\u0417\u0430\u044f\u0432\u043a\u0430 \u043d\u0430 \u0437\u0430\u043f\u0438\u0441\u044c \u043e\u0442\u043f\u0440\u0430\u0432\u043b\u0435\u043d\u0430")
     } catch (error) {
-      showToast(error.message || "\u041d\u0435 \u0443\u0434\u0430\u043b\u043e\u0441\u044c \u0441\u043e\u0437\u0434\u0430\u0442\u044c \u0437\u0430\u043f\u0438\u0441\u044c")
+      const message = error.status === 409 || /conflict|overlap|already|занят|пересека/i.test(error.message || '')
+        ? 'Это время уже заняли. Выберите другой свободный слот.'
+        : (error.message || "\u041d\u0435 \u0443\u0434\u0430\u043b\u043e\u0441\u044c \u0441\u043e\u0437\u0434\u0430\u0442\u044c \u0437\u0430\u043f\u0438\u0441\u044c")
+      showToast(message)
+      await loadAvailability()
+    } finally {
+      bookingBusy.value = false
     }
   }
 
@@ -564,9 +636,11 @@ export function useZakolyuka() {
   }
 
   watch([selectedServiceId, selectedDate], () => {
+    selectedTime.value = ''
     if (bookingOpen.value) loadAvailability()
   })
   watch(bookingOpen, (open) => { if (open) loadAvailability() })
+  watch(statsPeriod, () => { loadAnalytics().catch((error) => showToast(error.message || 'Не удалось обновить статистику')) })
 
   onMounted(async () => {
     if (hasSession()) {
@@ -583,7 +657,8 @@ export function useZakolyuka() {
   return {
     isStaff, todayDate, authReady, user, authError, authBusy, registerMode, username, email, password,
     goToStaffSection, goToClientSection,
-    firstName, lastName, staffActive, clientActive, services, notifications, statistics, revenue,
+    firstName, lastName, staffActive, clientActive, services, notifications, statistics, monthlyStatistics, revenue, overviewRevenue,
+    statsPeriod, revenueChart, loadAnalytics, clientSearch, filteredClients, selectedClient, bookingBusy,
     availableSlots, selectedDate, selectedTime, selectedServiceId, selectedService, bookingOpen,
     bookingContactMethod, bookingContactValue, bookingDetail, certificateOrders,
     giftCertificateOpen, giftCertificateBusy, giftCertificateForm,

@@ -10,9 +10,10 @@ from django.shortcuts import get_object_or_404
 from apps.notifications.services import create_notification
 from apps.notifications.models import Notification
 from django.db import transaction
-from django.db.models import Sum, Count, Avg
+from django.db.models import Sum, Count, Avg, Q
 from decimal import Decimal
-from datetime import date
+from datetime import date, timedelta
+from django.utils import timezone
 from apps.users.models import Client
 from apps.notifications.tasks import send_notification
 
@@ -31,6 +32,7 @@ class BookingViewSet(ModelViewSet):
             "statistics",
             "popular_services",
             "revenue",
+            "revenue_chart",
         ]
 
         if self.action in cosmetologist_actions:
@@ -49,6 +51,44 @@ class BookingViewSet(ModelViewSet):
             return Booking.objects.all()
 
         return Booking.objects.filter(client=self.request.user)
+
+    def _filter_date_range(self, bookings):
+        date_from = self.request.query_params.get("date_from")
+        date_to = self.request.query_params.get("date_to")
+        try:
+            date_from = date.fromisoformat(date_from) if date_from else None
+            date_to = date.fromisoformat(date_to) if date_to else None
+        except ValueError:
+            raise serializers.ValidationError("Invalid date format. Use YYYY-MM-DD.")
+        if date_from and date_to and date_from > date_to:
+            raise serializers.ValidationError("date_from cannot be later than date_to.")
+        if date_from:
+            bookings = bookings.filter(date__gte=date_from)
+        if date_to:
+            bookings = bookings.filter(date__lte=date_to)
+        return bookings
+
+    def _filter_completed_date_range(self, bookings):
+        date_from = self.request.query_params.get("date_from")
+        date_to = self.request.query_params.get("date_to")
+        try:
+            date_from = date.fromisoformat(date_from) if date_from else None
+            date_to = date.fromisoformat(date_to) if date_to else None
+        except ValueError:
+            raise serializers.ValidationError("Invalid date format. Use YYYY-MM-DD.")
+        if date_from and date_to and date_from > date_to:
+            raise serializers.ValidationError("date_from cannot be later than date_to.")
+        if date_from:
+            bookings = bookings.filter(
+                Q(completed_on__gte=date_from)
+                | Q(completed_on__isnull=True, date__gte=date_from)
+            )
+        if date_to:
+            bookings = bookings.filter(
+                Q(completed_on__lte=date_to)
+                | Q(completed_on__isnull=True, date__lte=date_to)
+            )
+        return bookings
 
     def perform_create(self, serializer):
         with transaction.atomic():
@@ -126,7 +166,8 @@ class BookingViewSet(ModelViewSet):
                     "You can complete only a confirmed booking."
                 )
             booking.status = Booking.Status.COMPLETED
-            booking.save(update_fields=["status", "updated_at"])
+            booking.completed_on = timezone.localdate()
+            booking.save(update_fields=["status", "completed_on", "updated_at"])
 
         return Response(status=status.HTTP_204_NO_CONTENT)
 
@@ -158,15 +199,17 @@ class BookingViewSet(ModelViewSet):
 
     @action(detail=False, methods=['get'], permission_classes=[IsCosmetologist])
     def statistics(self, request):
-        booking = Booking.objects.all()
+        scheduled_bookings = self._filter_date_range(Booking.objects.all())
+        completed = self._filter_completed_date_range(
+            Booking.objects.filter(status=Booking.Status.COMPLETED)
+        )
+        booking = scheduled_bookings | completed
         total_bookings = booking.count()
-        completed_bookings = booking.filter(status=Booking.Status.COMPLETED).count()
+        completed_bookings = completed.count()
         canceled_bookings = booking.filter(status=Booking.Status.CANCELLED).count()
         pending_bookings = booking.filter(status=Booking.Status.PENDING).count()
         confirmed_bookings = booking.filter(status=Booking.Status.CONFIRMED).count()
-        total_revenue = booking.filter(
-            status=Booking.Status.COMPLETED
-        ).aggregate(
+        total_revenue = completed.aggregate(
             total_sum=Sum("total_price")
         )["total_sum"] or Decimal("0.00")
 
@@ -183,9 +226,9 @@ class BookingViewSet(ModelViewSet):
 
     @action(detail=False, methods=["get"], permission_classes=[IsCosmetologist])
     def popular_services(self, request):
-        top_booking = Booking.objects.filter(
+        top_booking = self._filter_completed_date_range(Booking.objects.filter(
             status=Booking.Status.COMPLETED
-        ).values(
+        )).values(
             "service__name"
         ).annotate(
             booking_count=Count("id")
@@ -195,35 +238,9 @@ class BookingViewSet(ModelViewSet):
 
     @action(detail=False, methods=["get"], permission_classes=[IsCosmetologist])
     def revenue(self, request):
-        date_from = request.query_params.get("date_from")
-        date_to = request.query_params.get("date_to")
-
-        try:
-            if date_from:
-                date_from = date.fromisoformat(date_from)
-
-            if date_to:
-                date_to = date.fromisoformat(date_to)
-
-        except ValueError:
-            raise serializers.ValidationError(
-                "Invalid date format. Use YYYY-MM-DD."
-            )
-
-        if date_from and date_to and date_from > date_to:
-            raise serializers.ValidationError(
-                "date_from cannot be later than date_to."
-            )
-
-        booking = Booking.objects.filter(
-            status=Booking.Status.COMPLETED
+        booking = self._filter_completed_date_range(
+            Booking.objects.filter(status=Booking.Status.COMPLETED)
         )
-
-        if date_from:
-            booking = booking.filter(date__gte=date_from)
-
-        if date_to:
-            booking = booking.filter(date__lte=date_to)
 
         statistics = booking.aggregate(
             total_revenue=Sum("total_price"),
@@ -239,3 +256,54 @@ class BookingViewSet(ModelViewSet):
             "average_check": average_check,
             "completed_bookings": completed_bookings,
         })
+
+    @action(detail=False, methods=["get"], permission_classes=[IsCosmetologist])
+    def revenue_chart(self, request):
+        bookings = self._filter_completed_date_range(
+            Booking.objects.filter(status=Booking.Status.COMPLETED)
+        )
+        date_from = request.query_params.get("date_from")
+        date_to = request.query_params.get("date_to")
+        try:
+            start = date.fromisoformat(date_from) if date_from else None
+            end = date.fromisoformat(date_to) if date_to else None
+        except ValueError:
+            raise serializers.ValidationError("Invalid date format. Use YYYY-MM-DD.")
+
+        totals_by_date = {}
+        for completed_on, appointment_date, amount in bookings.values_list(
+            "completed_on", "date", "total_price"
+        ):
+            bucket_date = completed_on or appointment_date
+            totals_by_date[bucket_date] = totals_by_date.get(bucket_date, Decimal("0.00")) + amount
+
+        monthly = bool(start and end and (end - start).days > 62)
+        if monthly:
+            values = {}
+            for completed_date, total in totals_by_date.items():
+                month = completed_date.replace(day=1)
+                values[month] = values.get(month, Decimal("0.00")) + total
+            cursor = start.replace(day=1)
+            buckets = []
+            while cursor <= end:
+                buckets.append((cursor, values.get(cursor, Decimal("0.00"))))
+                if cursor.month == 12:
+                    cursor = cursor.replace(year=cursor.year + 1, month=1)
+                else:
+                    cursor = cursor.replace(month=cursor.month + 1)
+            labels = [bucket.strftime("%b %Y") for bucket, _ in buckets]
+        else:
+            if start and end:
+                buckets = []
+                cursor = start
+                while cursor <= end:
+                    buckets.append((cursor, totals_by_date.get(cursor, Decimal("0.00"))))
+                    cursor += timedelta(days=1)
+            else:
+                buckets = sorted(totals_by_date.items())
+            labels = [
+                f"{bucket.day} {bucket.strftime('%b')}" if hasattr(bucket, "strftime") else str(bucket)
+                for bucket, _ in buckets
+            ]
+
+        return Response({"labels": labels, "values": [total or Decimal("0.00") for _, total in buckets]})

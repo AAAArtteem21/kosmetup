@@ -107,7 +107,20 @@ class BookingApiTests(APITestCase):
 
         completed = self.client.post(reverse("booking-complete", args=[booking_id]))
         self.assertEqual(completed.status_code, status.HTTP_204_NO_CONTENT)
-        self.assertEqual(Booking.objects.get(pk=booking_id).status, Booking.Status.COMPLETED)
+        completed_booking = Booking.objects.get(pk=booking_id)
+        self.assertEqual(completed_booking.status, Booking.Status.COMPLETED)
+        self.assertEqual(completed_booking.completed_on, date.today())
+
+        # A visit completed today belongs to today's analytics even if its
+        # scheduled date crosses into the next month.
+        today = date.today()
+        params = {"date_from": today.isoformat(), "date_to": today.isoformat()}
+        stats = self.client.get(reverse("booking-statistics"), params)
+        revenue = self.client.get(reverse("booking-revenue"), params)
+        self.assertEqual(stats.data["total_bookings"], 1)
+        self.assertEqual(stats.data["total_clients"], 1)
+        self.assertEqual(stats.data["completed_bookings"], 1)
+        self.assertEqual(revenue.data["total_revenue"], Decimal("80.00"))
 
         with patch("apps.bookings.views.send_notification.delay"):
             invalid_cancel = self.client.post(reverse("booking-cancel", args=[booking_id]))
@@ -180,6 +193,68 @@ class BookingApiTests(APITestCase):
         self.assertEqual(stats.data["total_revenue"], Decimal("200.00"))
         popular = self.client.get(reverse("booking-popular-services"))
         self.assertEqual(popular.data[0]["booking_count"], 2)
+
+    def test_statistics_revenue_and_popularity_share_the_requested_date_range(self):
+        today = date.today()
+        month_start = today.replace(day=1)
+        for booking_date, amount, booking_status, start_hour in (
+            (today, Decimal("80.00"), Booking.Status.COMPLETED, 10),
+            (today, Decimal("120.00"), Booking.Status.COMPLETED, 12),
+            (month_start - timedelta(days=1), Decimal("400.00"), Booking.Status.COMPLETED, 10),
+            (today, Decimal("50.00"), Booking.Status.CANCELLED, 14),
+        ):
+            Booking.objects.create(
+                client=self.client_user,
+                service=self.service,
+                date=booking_date,
+                start_time=time(start_hour),
+                end_time=time(start_hour + 1),
+                status=booking_status,
+                total_price=amount,
+            )
+
+        self.client.force_authenticate(self.cosmetologist)
+        params = {"date_from": month_start.isoformat(), "date_to": today.isoformat()}
+        statistics = self.client.get(reverse("booking-statistics"), params)
+        revenue = self.client.get(reverse("booking-revenue"), params)
+        popular = self.client.get(reverse("booking-popular-services"), params)
+
+        self.assertEqual(statistics.status_code, status.HTTP_200_OK)
+        self.assertEqual(statistics.data["total_bookings"], 3)
+        self.assertEqual(statistics.data["completed_bookings"], 2)
+        self.assertEqual(statistics.data["total_revenue"], Decimal("200.00"))
+        self.assertEqual(revenue.data["total_revenue"], Decimal("200.00"))
+        self.assertEqual(revenue.data["average_check"], Decimal("100.00"))
+        self.assertEqual(revenue.data["completed_bookings"], 2)
+        self.assertEqual(popular.data[0]["booking_count"], 2)
+
+    def test_revenue_chart_returns_period_buckets_and_omits_unfinished_bookings(self):
+        today = date.today()
+        Booking.objects.create(
+            client=self.client_user, service=self.service, date=today,
+            start_time=time(10), end_time=time(11), status=Booking.Status.COMPLETED,
+            total_price=Decimal("80.00"),
+        )
+        Booking.objects.create(
+            client=self.client_user, service=self.service, date=today,
+            start_time=time(12), end_time=time(13), status=Booking.Status.PENDING,
+            total_price=Decimal("80.00"),
+        )
+        self.client.force_authenticate(self.cosmetologist)
+        response = self.client.get(reverse("booking-revenue-chart"), {
+            "date_from": today.isoformat(), "date_to": today.isoformat(),
+        })
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(response.data["values"], [Decimal("80.00")])
+        self.assertEqual(len(response.data["labels"]), 1)
+
+        three_months_ago = today.replace(day=1) - timedelta(days=90)
+        monthly = self.client.get(reverse("booking-revenue-chart"), {
+            "date_from": three_months_ago.isoformat(), "date_to": today.isoformat(),
+        })
+        self.assertEqual(monthly.status_code, status.HTTP_200_OK, monthly.data)
+        self.assertEqual(len(monthly.data["labels"]), 4)
+        self.assertEqual(monthly.data["values"][-1], Decimal("80.00"))
 
     def test_model_rejects_negative_price_and_non_positive_interval(self):
         with self.assertRaises(IntegrityError), transaction.atomic():

@@ -25,6 +25,7 @@ class Booking(models.Model):
     start_time = models.TimeField()
     end_time = models.TimeField()
     status = models.CharField(max_length=15, choices=Status.choices, default=Status.PENDING)
+    completed_on = models.DateField(null=True, blank=True)
     total_price = models.DecimalField(max_digits=12, decimal_places=2)
     contact_method = models.CharField(
         max_length=12,

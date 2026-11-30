@@ -1,6 +1,6 @@
 <script setup>
 import {
-  ArrowDownRight, ArrowRight, Bell, CalendarDays, Check, ChevronDown, CircleUserRound,
+  ArrowDownRight, ArrowRight, Bell, CalendarDays, Check, ChevronDown, CircleUserRound, Search,
   Clock3, Coins, House, LogOut, Plus, Scissors, Settings2, Sparkles, UsersRound, Gift, X, Images, Heart, Eye, Trash2,
 } from '@lucide/vue'
 import { studioPhotos } from './data'
@@ -22,11 +22,12 @@ const clientNav = [
 ]
 const {
   isStaff, todayDate, authReady, user, authError, authBusy, registerMode, username, email, password,
-  firstName, lastName, staffActive, clientActive, services, notifications, statistics, revenue,
+  firstName, lastName, staffActive, clientActive, services, notifications, statistics, monthlyStatistics, revenue, overviewRevenue,
   schedules, exceptions, clients, allStaffBookings, clientBookings, popularServiceStats, certificateOrders,
   serviceEditorOpen, profileForm, serviceForm, scheduleForm, exceptionForm,
   availableSlots, selectedDate, selectedTime, selectedServiceId, selectedService, bookingOpen,
   bookingContactMethod, bookingContactValue, bookingDetail,
+  statsPeriod, revenueChart, clientSearch, filteredClients, selectedClient, bookingBusy,
   giftCertificateOpen, giftCertificateBusy, giftCertificateForm,
   toast, pageError, loading, availabilityLoading, canAccessDashboard, unread, userName,
   userInitial, staffTitle, todayLabel, appointment, staffBookings, popularServices, submitAuth, logout,
@@ -112,7 +113,7 @@ const weekdays = ['Понедельник', 'Вторник', 'Среда', 'Ч�
             <section class="metric-row" aria-label="Показатели за сегодня">
               <div class="metric"><span class="metric-label">Всего записей</span><strong>{{ statistics.total_bookings ?? '—' }}</strong><small>{{ statistics.pending_bookings ?? 0 }} ожидают ответа</small></div>
               <div class="metric"><span class="metric-label">Клиенты</span><strong>{{ statistics.total_clients ?? '—' }}</strong><small>с записями в студии</small></div>
-              <div class="metric"><span class="metric-label">Выручка за месяц</span><strong>{{ Number(revenue.total_revenue || 0).toLocaleString('ru-RU') }} <i>₴</i></strong><small>{{ revenue.completed_bookings ?? 0 }} завершённых визитов</small></div>
+              <div class="metric"><span class="metric-label">Выручка за месяц</span><strong>{{ Number(overviewRevenue.total_revenue || 0).toLocaleString('ru-RU') }} <i>₴</i></strong><small>{{ overviewRevenue.completed_bookings ?? 0 }} завершённых визитов</small></div>
             </section>
 
             <div class="staff-grid">
@@ -126,9 +127,9 @@ const weekdays = ['Понедельник', 'Вторник', 'Среда', 'Ч�
 
               <section class="surface revenue-card">
                 <div class="section-head"><div><div class="eyebrow">ФИНАНСЫ</div><h2>Выручка</h2></div><span class="select-button">Этот месяц</span></div>
-                <div class="revenue-total">{{ Number(revenue.total_revenue || 0).toLocaleString('ru-RU') }} ₴</div>
-                <div class="revenue-detail"><span>Средний чек</span><strong>{{ Number(revenue.average_check || 0).toLocaleString('ru-RU') }} ₴</strong></div>
-                <div class="revenue-detail"><span>Завершённых визитов</span><strong>{{ revenue.completed_bookings ?? 0 }}</strong></div>
+                <div class="revenue-total">{{ Number(overviewRevenue.total_revenue || 0).toLocaleString('ru-RU') }} ₴</div>
+                <div class="revenue-detail"><span>Средний чек</span><strong>{{ Number(overviewRevenue.average_check || 0).toLocaleString('ru-RU') }} ₴</strong></div>
+                <div class="revenue-detail"><span>Завершённых визитов</span><strong>{{ overviewRevenue.completed_bookings ?? 0 }}</strong></div>
               </section>
             </div>
 
@@ -150,8 +151,9 @@ const weekdays = ['Понедельник', 'Вторник', 'Среда', 'Ч�
 
             <section v-if="staffActive === staffNav[2].label" class="surface management-panel">
               <div class="section-head"><div><div class="eyebrow">КЛИЕНТЫ СТУДИИ</div><h2>Клиенты</h2></div><span class="summary-count">{{ clients.length }}</span></div>
-              <div v-if="!clients.length" class="empty-appointment">Список появится после первых записей</div>
-              <div v-for="client in clients" :key="client.id" class="management-row"><div><strong>{{ client.name }}</strong><small>{{ client.id }}</small></div><span class="client-visits">{{ client.visits }} визитов</span></div>
+              <label class="client-search"><Search :size="16" /><input v-model="clientSearch" placeholder="Поиск по имени, контакту или особенностям" /></label>
+              <div v-if="!filteredClients.length" class="empty-appointment">{{ clients.length ? 'Ничего не найдено по этому запросу' : 'Список появится после первых записей' }}</div>
+              <button v-for="client in filteredClients" :key="client.id" class="management-row client-row" @click="selectedClient = client"><div><strong>{{ client.name }}</strong><small>{{ client.email || client.contact || 'Контакт пока не указан' }}</small><small v-if="client.careNotes" class="client-care-preview">Особенности: {{ client.careNotes }}</small></div><span class="client-visits">{{ client.visits }} визитов · последний {{ client.lastVisitLabel }}</span><ArrowRight :size="16" /></button>
             </section>
 
             <section v-if="staffActive === staffNav[3].label" class="surface management-panel">
@@ -171,8 +173,10 @@ const weekdays = ['Понедельник', 'Вторник', 'Среда', 'Ч�
             </section>
 
             <section v-if="staffActive === staffNav[5].label" class="surface management-panel">
-              <div class="section-head"><div><div class="eyebrow">ЗА ТЕКУЩИЙ МЕСЯЦ</div><h2>Статистика</h2></div></div>
-              <div class="analytics-grid"><div class="metric"><span class="metric-label">Записи</span><strong>{{ statistics.total_bookings ?? 0 }}</strong></div><div class="metric"><span class="metric-label">Клиенты</span><strong>{{ statistics.total_clients ?? 0 }}</strong></div><div class="metric"><span class="metric-label">Завершено</span><strong>{{ statistics.completed_bookings ?? 0 }}</strong></div><div class="metric"><span class="metric-label">Средний чек</span><strong>{{ Number(revenue.average_check || 0).toLocaleString('ru-RU') }} ₴</strong></div><div class="metric"><span class="metric-label">Выручка</span><strong>{{ Number(revenue.total_revenue || 0).toLocaleString('ru-RU') }} ₴</strong></div></div>
+              <div class="section-head"><div><div class="eyebrow">{{ statsPeriod === 'week' ? 'ЗА ПОСЛЕДНИЕ 7 ДНЕЙ' : statsPeriod === 'month' ? 'С НАЧАЛА МЕСЯЦА' : statsPeriod === 'quarter' ? 'ЗА 3 МЕСЯЦА' : 'С НАЧАЛА ГОДА' }}</div><h2>Статистика</h2></div><label class="period-select">Период<select v-model="statsPeriod"><option value="week">7 дней</option><option value="month">Этот месяц</option><option value="quarter">3 месяца</option><option value="year">Этот год</option></select></label></div>
+              <p class="analytics-caption">Записи и клиенты считаются по дате визита. Выручка — по дате завершения процедуры. Выручка на обзорном экране всегда показывает текущий месяц.</p>
+              <div class="analytics-grid"><div class="metric"><span class="metric-label">Записи</span><strong>{{ monthlyStatistics.total_bookings ?? 0 }}</strong></div><div class="metric"><span class="metric-label">Клиенты</span><strong>{{ monthlyStatistics.total_clients ?? 0 }}</strong></div><div class="metric"><span class="metric-label">Завершено</span><strong>{{ monthlyStatistics.completed_bookings ?? 0 }}</strong></div><div class="metric"><span class="metric-label">Средний чек</span><strong>{{ Number(revenue.average_check || 0).toLocaleString('ru-RU') }} ₴</strong></div><div class="metric"><span class="metric-label">Выручка</span><strong>{{ Number(revenue.total_revenue || 0).toLocaleString('ru-RU') }} ₴</strong></div></div>
+              <section class="revenue-chart-card"><div class="section-head"><div><div class="eyebrow">ТОЛЬКО ЗАВЕРШЁННЫЕ ВИЗИТЫ</div><h3>Выручка по дням и месяцам</h3></div><strong>{{ Number(revenue.total_revenue || 0).toLocaleString('ru-RU') }} ₴</strong></div><div v-if="revenueChart.values?.some(value => Number(value) > 0)" class="analytics-bars"><div v-for="(value, index) in revenueChart.values" :key="revenueChart.labels[index]" class="analytics-bar-column"><span v-if="Number(value) > 0">{{ Number(value).toLocaleString('ru-RU') }} ₴</span><i v-if="Number(value) > 0" :style="{ height: `${Number(value) / Math.max(...revenueChart.values.map(Number)) * 100}%` }"></i><small v-if="Number(value) > 0 || index === 0 || index === revenueChart.values.length - 1 || index % 7 === 0">{{ revenueChart.labels[index] }}</small></div></div><p v-else class="availability-message">За выбранный период завершённых записей с выручкой пока нет.</p></section>
               <h3 class="subheading">Популярные услуги</h3><div v-for="item in popularServiceStats" :key="item.service__name" class="management-row"><strong>{{ item.service__name }}</strong><span>{{ item.booking_count }} завершённых записей</span></div>
             </section>
 
@@ -285,14 +289,26 @@ const weekdays = ['Понедельник', 'Вторник', 'Среда', 'Ч�
           <button class="modal-close" aria-label="Закрыть" @click="bookingOpen = false"><X :size="19" /></button>
           <div class="eyebrow">ЗАПИСЬ В ZAKOLYUKA</div><h2 id="booking-title">Время для себя</h2><p class="modal-intro">Выберите процедуру и удобное время визита.</p>
           <label class="field-label" for="service-choice">Процедура</label>
-          <select id="service-choice" v-model="selectedServiceId"><option v-for="service in services" :key="service.id" :value="service.id">{{ service.title }} &#183; {{ service.price.toLocaleString("ru-RU") }} ?</option></select>
+          <select id="service-choice" v-model="selectedServiceId"><option v-for="service in services" :key="service.id" :value="service.id">{{ service.title }} &#183; {{ service.price.toLocaleString("ru-RU") }} &#8372;</option></select>
           <div class="contact-fields"><label class="field-label">Куда написать?<select v-model="bookingContactMethod"><option value="telegram">Telegram</option><option value="instagram">Instagram</option></select></label><label class="field-label">Ваш username<input v-model="bookingContactValue" required maxlength="100" autocomplete="off" placeholder="@username" /></label></div><small class="modal-footnote">Косметолог использует его только для уточнения записи.</small>
           <label class="field-label care-input-label">&#1042;&#1072;&#1078;&#1085;&#1099;&#1077; &#1086;&#1089;&#1086;&#1073;&#1077;&#1085;&#1085;&#1086;&#1089;&#1090;&#1080; &#1080; &#1087;&#1086;&#1078;&#1077;&#1083;&#1072;&#1085;&#1080;&#1103;<textarea v-model="profileForm.care_notes" rows="3" maxlength="2000" placeholder="&#1053;&#1072;&#1087;&#1088;&#1080;&#1084;&#1077;&#1088;: &#1073;&#1086;&#1102;&#1089;&#1100; &#1074;&#1080;&#1076;&#1072; &#1082;&#1088;&#1086;&#1074;&#1080;, &#1073;&#1077;&#1088;&#1077;&#1084;&#1077;&#1085;&#1085;&#1086;&#1089;&#1090;&#1100;, &#1072;&#1083;&#1083;&#1077;&#1088;&#1075;&#1080;&#1103; &#1085;&#1072; &#1082;&#1086;&#1084;&#1087;&#1086;&#1085;&#1077;&#1085;&#1090;&#1099;, &#1095;&#1091;&#1074;&#1089;&#1090;&#1074;&#1080;&#1090;&#1077;&#1083;&#1100;&#1085;&#1072;&#1103; &#1082;&#1086;&#1078;&#1072"></textarea><small>&#1050;&#1086;&#1089;&#1084;&#1077;&#1090;&#1086;&#1083;&#1086;&#1075; &#1091;&#1074;&#1080;&#1076;&#1080;&#1090; &#1101;&#1090;&#1091; &#1080;&#1085;&#1092;&#1086;&#1088;&#1084;&#1072;&#1094;&#1080;&#1102; &#1074;&#1084;&#1077;&#1089;&#1090;&#1077; &#1089; &#1079;&#1072;&#1087;&#1080;&#1089;&#1100;&#1102;. &#1052;&#1086;&#1078;&#1085;&#1086; &#1086;&#1089;&#1090;&#1072;&#1074;&#1080;&#1090;&#1100; &#1087;&#1091;&#1089;&#1090;&#1099;&#1084;.</small></label>
           <div class="modal-appointment-meta"><label><CalendarDays :size="16" /><input v-model="selectedDate" type="date" :min="todayDate" /></label><span><Clock3 :size="16" /> {{ selectedService?.duration || "?" }}</span></div>
           <p v-if="selectedService?.contraindications" class="contraindication-alert"><strong>Перед записью:</strong> {{ selectedService.contraindications }}</p>
           <span class="field-label">Свободное время</span><div v-if="availabilityLoading" class="availability-message">&#1047;&#1072;&#1075;&#1088;&#1091;&#1078;&#1072;&#1077;&#1084;&#8230;</div><div v-else-if="availableSlots.length" class="time-slots"><button v-for="slot in availableSlots" :key="slot" :class="{ chosen: selectedTime === slot }" @click="selectedTime = slot">{{ slot }}</button></div><div v-else class="availability-message">&#1053;&#1072; &#1101;&#1090;&#1091; &#1076;&#1072;&#1090;&#1091; &#1085;&#1077;&#1090; &#1089;&#1074;&#1086;&#1073;&#1086;&#1076;&#1085;&#1086;&#1075;&#1086; &#1074;&#1088;&#1077;&#1084;&#1077;&#1085;&#1080;.</div>
-          <button class="primary-button modal-submit" @click="book">Подтвердить запись <ArrowRight :size="16" /></button>
+          <div class="booking-total"><span>Итого за процедуру</span><strong>{{ Number(selectedService?.price || 0).toLocaleString('ru-RU') }} ₴</strong></div>
+          <button class="primary-button modal-submit" :disabled="bookingBusy || availabilityLoading || !selectedTime || !bookingContactValue.trim()" @click="book">{{ bookingBusy ? 'Отправляем…' : 'Подтвердить запись' }} <ArrowRight :size="16" /></button>
           <small class="modal-footnote">Запись демо-интерфейса сохраняется в этой сессии.</small>
+        </section>
+      </div>
+    </Transition>
+    <Transition name="modal">
+      <div v-if="selectedClient" class="modal-backdrop" @click.self="selectedClient = null">
+        <section class="booking-modal details-modal" role="dialog" aria-modal="true" aria-labelledby="client-detail-title">
+          <button class="modal-close" aria-label="Закрыть" @click="selectedClient = null"><X :size="19" /></button>
+          <div class="eyebrow">КАРТОЧКА КЛИЕНТА · {{ selectedClient.visits }} ВИЗИТОВ</div><h2 id="client-detail-title">{{ selectedClient.name }}</h2>
+          <div class="detail-grid"><span>Эл. почта</span><strong>{{ selectedClient.email || '—' }}</strong><span>Контакт</span><strong>{{ selectedClient.contact || '—' }}</strong><span>Последний визит</span><strong>{{ selectedClient.lastVisitLabel }}</strong></div>
+          <section class="care-notes-box"><strong>Особенности и пожелания</strong><p>{{ selectedClient.careNotes || 'Клиент пока ничего не указал.' }}</p></section>
+          <h3 class="subheading">История визитов</h3><div class="client-history"><div v-for="visit in selectedClient.history" :key="visit.id" class="client-history-row"><div><strong>{{ visit.serviceName }}</strong><small>{{ visit.dateLabel }} · {{ visit.start_time?.slice(0,5) }} · {{ Number(visit.total_price).toLocaleString('ru-RU') }} ₴</small></div><span class="status-pill" :class="{ waiting: visit.status === 'pending' }">{{ visit.status === 'completed' ? 'Завершена' : visit.status === 'cancelled' ? 'Отменена' : visit.status === 'confirmed' ? 'Подтверждена' : 'Ожидает' }}</span></div></div>
         </section>
       </div>
     </Transition>
