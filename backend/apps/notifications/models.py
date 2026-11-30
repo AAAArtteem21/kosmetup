@@ -9,7 +9,11 @@ class Notification(models.Model):
         BOOKING_CREATED = "booking_created", "Booking created"
         BOOKING_CONFIRMED = "booking_confirmed", "Booking confirmed"
         BOOKING_CANCELLED = "booking_cancelled", "Booking cancelled"
+        BOOKING_RESCHEDULED = "booking_rescheduled", "Booking rescheduled"
         BOOKING_REMINDER = "booking_reminder", "Booking reminder"
+        RESCHEDULE_REQUESTED = "reschedule_requested", "Reschedule requested"
+        WAITLIST_OPENING = "waitlist_opening", "Waitlist opening"
+        AFTERCARE = "aftercare", "Aftercare instructions"
 
     class Status(models.TextChoices):
         PENDING = "pending", "Pending"

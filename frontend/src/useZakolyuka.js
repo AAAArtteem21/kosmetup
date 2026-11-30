@@ -1,6 +1,6 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { apiRequest, clearTokens, hasSession, signIn, signUp } from './api'
-import { studioPhotos } from './data'
+import { aftercareTemplates, studioPhotos } from './data'
 
 const imageSet = [studioPhotos.facial, studioPhotos.peel, studioPhotos.care, studioPhotos.massage]
 const statusLabels = {
@@ -15,6 +15,14 @@ function localDate(date = new Date()) {
   const month = String(date.getMonth() + 1).padStart(2, '0')
   const day = String(date.getDate()).padStart(2, '0')
   return `${year}-${month}-${day}`
+}
+
+function currentWeekRange() {
+  const start = new Date()
+  start.setDate(start.getDate() - ((start.getDay() + 6) % 7))
+  const end = new Date(start)
+  end.setDate(end.getDate() + 6)
+  return { from: localDate(start), to: localDate(end) }
 }
 
 function displayDate(value) {
@@ -63,9 +71,16 @@ export function useZakolyuka() {
   const popularServiceStats = ref([])
   const statsPeriod = ref('month')
   const revenueChart = ref({ labels: [], values: [] })
+  const scheduleExportRange = ref(currentWeekRange())
+  const scheduleExportBusy = ref(false)
+  const expenses = ref([])
+  const expenseForm = ref({ date: localDate(), amount: '', category: 'materials', description: '' })
   const clientSearch = ref('')
   const selectedClient = ref(null)
   const bookingBusy = ref(false)
+  const waitlistJoined = ref(false)
+  const visitNotesBusy = ref(false)
+  const selectedAftercareTemplate = ref('')
   const availableSlots = ref([])
   const selectedDate = ref(localDate(new Date(Date.now() + 86400000)))
   const selectedTime = ref('')
@@ -74,6 +89,7 @@ export function useZakolyuka() {
   const bookingContactMethod = ref('telegram')
   const bookingContactValue = ref('')
   const bookingDetail = ref(null)
+  const rescheduleForm = ref({ date: '', start_time: '' })
   const giftCertificateOpen = ref(false)
   const giftCertificateBusy = ref(false)
   const giftCertificateForm = ref({ amount: 1000, recipient_name: '', recipient_email: '', message: '' })
@@ -126,6 +142,7 @@ export function useZakolyuka() {
   const appointment = computed(() => activeBookings.value[0] || null)
   const staffBookings = computed(() => activeBookings.value.slice(0, 5))
   const allStaffBookings = computed(() => activeBookings.value)
+  const bookingsRescheduleCount = computed(() => activeBookings.value.filter((booking) => booking.reschedule_requested).length)
   const clientBookings = computed(() => mappedBookings.value
     .sort((a, b) => `${b.date} ${b.start_time}`.localeCompare(`${a.date} ${a.start_time}`)))
   const historyBookings = computed(() => mappedBookings.value
@@ -177,16 +194,18 @@ export function useZakolyuka() {
     if (!isStaff || !user.value) return
     const { from, to } = analyticsRange()
     const params = `date_from=${from}&date_to=${to}`
-    const [statsData, revenueData, popularData, chartData] = await Promise.all([
+    const [statsData, revenueData, popularData, chartData, expenseData] = await Promise.all([
       apiRequest(`/bookings/bookings/statistics/?${params}`),
       apiRequest(`/bookings/bookings/revenue/?${params}`),
       apiRequest(`/bookings/bookings/popular_services/?${params}`),
       apiRequest(`/bookings/bookings/revenue_chart/?${params}`),
+      apiRequest(`/bookings/expenses/?${params}`),
     ])
     monthlyStatistics.value = statsData
     revenue.value = revenueData
     popularServiceStats.value = resultList(popularData)
     revenueChart.value = chartData
+    expenses.value = resultList(expenseData)
   }
 
   async function loadOverviewRevenue() {
@@ -225,7 +244,7 @@ export function useZakolyuka() {
     loading.value = true
     pageError.value = ''
     try {
-      const [serviceData, bookingData] = await Promise.all([
+    const [serviceData, bookingData] = await Promise.all([
         apiRequest('/services/services/'),
         apiRequest('/bookings/bookings/'),
       ])
@@ -237,6 +256,7 @@ export function useZakolyuka() {
         duration: `${item.duration_minutes} мин`,
         durationMinutes: item.duration_minutes,
         price: Number(item.cost),
+        materialCost: Number(item.material_cost || 0),
         isActive: item.is_active,
         image: imageSet[index % imageSet.length],
       }))
@@ -247,18 +267,20 @@ export function useZakolyuka() {
       }
 
       if (isStaff) {
-        const [statsData, scheduleData, exceptionData, certificateData, portfolioData] = await Promise.all([
+        const [statsData, scheduleData, exceptionData, certificateData, portfolioData, notificationData] = await Promise.all([
           apiRequest('/bookings/bookings/statistics/'),
           apiRequest('/schedule/schedule/'),
           apiRequest('/schedule/exceptions/'),
           apiRequest('/gift-certificates/certificates/'),
           apiRequest('/portfolio/works/'),
+          apiRequest('/notifications/notification/'),
         ])
         statistics.value = statsData
         schedules.value = resultList(scheduleData)
         exceptions.value = resultList(exceptionData)
         certificateOrders.value = resultList(certificateData)
         portfolioWorks.value = resultList(portfolioData)
+        notifications.value = resultList(notificationData)
         await Promise.all([loadAnalytics(), loadOverviewRevenue()])
       } else {
         const [notificationData, certificateData, portfolioData] = await Promise.all([
@@ -398,6 +420,195 @@ export function useZakolyuka() {
     }
   }
 
+  async function clientConfirmVisit(id) {
+    try {
+      await apiRequest(`/bookings/bookings/${id}/client_confirm/`, { method: 'POST' })
+      await loadDashboard()
+      showToast('Вы подтвердили визит')
+    } catch (error) {
+      showToast(error.message || 'Не удалось подтвердить визит')
+    }
+  }
+
+  async function requestReschedule(id) {
+    try {
+      await apiRequest(`/bookings/bookings/${id}/request_reschedule/`, { method: 'POST' })
+      await loadDashboard()
+      showToast('Запрос на перенос отправлен косметологу')
+    } catch (error) {
+      showToast(error.message || 'Не удалось запросить перенос')
+    }
+  }
+
+  async function resolveReschedule(id) {
+    try {
+      await apiRequest(`/bookings/bookings/${id}/resolve_reschedule/`, { method: 'POST' })
+      await loadDashboard()
+      showToast('Запрос отмечен обработанным')
+    } catch (error) {
+      showToast(error.message || 'Не удалось обновить запрос')
+    }
+  }
+
+  async function saveRescheduledBooking() {
+    if (!bookingDetail.value) return
+    try {
+      const updated = await apiRequest(`/bookings/bookings/${bookingDetail.value.id}/`, {
+        method: 'PATCH',
+        body: JSON.stringify(rescheduleForm.value),
+      })
+      bookingDetail.value = { ...bookingDetail.value, ...updated }
+      await loadDashboard()
+      showToast('Визит перенесён, клиенту отправлено уведомление')
+    } catch (error) {
+      showToast(error.message || 'Не удалось перенести визит')
+    }
+  }
+
+  async function saveVisitNotes() {
+    if (!bookingDetail.value || visitNotesBusy.value) return
+    visitNotesBusy.value = true
+    try {
+      const updated = await apiRequest(`/bookings/bookings/${bookingDetail.value.id}/visit_notes/`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          cosmetologist_notes: bookingDetail.value.cosmetologist_notes || '',
+          aftercare_instructions: bookingDetail.value.aftercare_instructions || '',
+          next_visit_date: bookingDetail.value.next_visit_date || null,
+        }),
+      })
+      bookingDetail.value = { ...bookingDetail.value, ...updated }
+      showToast('Заметки и рекомендации сохранены')
+      await loadDashboard()
+    } catch (error) {
+      showToast(error.message || 'Не удалось сохранить заметки')
+    } finally {
+      visitNotesBusy.value = false
+    }
+  }
+
+  function applyAftercareTemplate() {
+    const template = aftercareTemplates.find((item) => item.label === selectedAftercareTemplate.value)
+    if (template && bookingDetail.value) {
+      bookingDetail.value.aftercare_instructions = template.text
+    }
+  }
+
+  async function sendAftercare() {
+    if (!bookingDetail.value || visitNotesBusy.value) return
+    visitNotesBusy.value = true
+    try {
+      await apiRequest(`/bookings/bookings/${bookingDetail.value.id}/visit_notes/`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          cosmetologist_notes: bookingDetail.value.cosmetologist_notes || '',
+          aftercare_instructions: bookingDetail.value.aftercare_instructions || '',
+          next_visit_date: bookingDetail.value.next_visit_date || null,
+        }),
+      })
+      await apiRequest(`/bookings/bookings/${bookingDetail.value.id}/send_aftercare/`, {
+        method: 'POST',
+      })
+      await loadDashboard()
+      showToast('Рекомендации отправлены клиенту по электронной почте')
+    } catch (error) {
+      showToast(error.message || 'Не удалось отправить рекомендации')
+    } finally {
+      visitNotesBusy.value = false
+    }
+  }
+
+  async function exportSchedule() {
+    if (scheduleExportBusy.value) return
+    scheduleExportBusy.value = true
+    try {
+      const params = new URLSearchParams({
+        date_from: scheduleExportRange.value.from,
+        date_to: scheduleExportRange.value.to,
+      })
+      const blob = await apiRequest(
+        `/bookings/bookings/export_schedule/?${params}`,
+        { responseType: 'blob' },
+      )
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `zakolyuka-${scheduleExportRange.value.from}-${scheduleExportRange.value.to}.csv`
+      link.click()
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+      showToast('Расписание выгружено в CSV')
+    } catch (error) {
+      showToast(error.message || 'Не удалось выгрузить расписание')
+    } finally {
+      scheduleExportBusy.value = false
+    }
+  }
+
+  async function saveExpense() {
+    const payload = { ...expenseForm.value, amount: Number(expenseForm.value.amount) }
+    try {
+      await apiRequest('/bookings/expenses/', { method: 'POST', body: JSON.stringify(payload) })
+      expenseForm.value = { date: localDate(), amount: '', category: 'materials', description: '' }
+      await Promise.all([loadAnalytics(), loadOverviewRevenue()])
+      showToast('Расход добавлен, прибыль пересчитана')
+    } catch (error) {
+      showToast(error.message || 'Не удалось добавить расход')
+    }
+  }
+
+  async function deleteExpense(id) {
+    try {
+      await apiRequest(`/bookings/expenses/${id}/`, { method: 'DELETE' })
+      await Promise.all([loadAnalytics(), loadOverviewRevenue()])
+      showToast('Расход удалён')
+    } catch (error) {
+      showToast(error.message || 'Не удалось удалить расход')
+    }
+  }
+
+  async function joinWaitlist() {
+    if (waitlistJoined.value || !selectedServiceId.value || !selectedDate.value) return
+    try {
+      await apiRequest('/bookings/waitlist/', {
+        method: 'POST',
+        body: JSON.stringify({ service: selectedServiceId.value, date: selectedDate.value }),
+      })
+      waitlistJoined.value = true
+      showToast('Добавили в лист ожидания. Сообщим, если время освободится.')
+    } catch (error) {
+      if (/unique|already|уже/i.test(error.message || '')) waitlistJoined.value = true
+      showToast(waitlistJoined.value ? 'Вы уже в листе ожидания на эту дату' : (error.message || 'Не удалось добавить в лист ожидания'))
+    }
+  }
+
+  function downloadCalendar(booking) {
+    const escapeIcs = (text) => String(text || '').replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/,/g, '\\,').replace(/;/g, '\\;')
+    const kyivOffset = (date, time) => {
+      const [year, month, day] = date.split('-').map(Number)
+      const [hour, minute] = time.slice(0, 5).split(':').map(Number)
+      const localAsUtc = Date.UTC(year, month - 1, day, hour, minute)
+      const formatted = new Intl.DateTimeFormat('en', { timeZone: 'Europe/Kyiv', timeZoneName: 'longOffset', hour: '2-digit' }).formatToParts(new Date(localAsUtc))
+      const offset = formatted.find((part) => part.type === 'timeZoneName')?.value || 'GMT+02:00'
+      const match = offset.match(/GMT([+-])(\d{2}):(\d{2})/)
+      const minutes = match ? (Number(match[2]) * 60 + Number(match[3])) * (match[1] === '+' ? 1 : -1) : 120
+      return new Date(localAsUtc - minutes * 60000).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z')
+    }
+    const start = kyivOffset(booking.date, booking.start_time)
+    const end = kyivOffset(booking.date, booking.end_time)
+    const content = [
+      'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Zakolyuka//Appointments//RU', 'CALSCALE:GREGORIAN',
+      'BEGIN:VEVENT', `UID:${booking.id}@zakolyuka`, `DTSTAMP:${new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z')}`,
+      `DTSTART:${start}`, `DTEND:${end}`, `SUMMARY:${escapeIcs(`Zakolyuka — ${booking.serviceName}`)}`,
+      `DESCRIPTION:${escapeIcs('Визит к косметологу Анастасии. Запорожье.')}`, 'LOCATION:Запорожье', 'END:VEVENT', 'END:VCALENDAR',
+    ].join('\r\n')
+    const url = URL.createObjectURL(new Blob([content], { type: 'text/calendar;charset=utf-8' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `zakolyuka-${booking.date}.ics`
+    link.click()
+    URL.revokeObjectURL(url)
+  }
+
   async function markNotificationRead(id) {
     try {
       await apiRequest(`/notifications/notification/${id}/mark_read/`, { method: 'POST' })
@@ -476,6 +687,8 @@ export function useZakolyuka() {
   function openBookingDetails(booking) {
     const service = services.value.find((item) => item.id === booking.service)
     bookingDetail.value = { ...booking, serviceDescription: service?.description || '', serviceContraindications: service?.contraindications || '' }
+    rescheduleForm.value = { date: booking.date, start_time: booking.start_time?.slice(0, 5) || '' }
+    selectedAftercareTemplate.value = ''
   }
 
   function contactUrl(booking) {
@@ -529,13 +742,13 @@ export function useZakolyuka() {
 
   function editService(service = null) {
     serviceForm.value = service
-      ? { id: service.id, name: service.title, description: service.description || '', contraindications: service.contraindications || '', cost: service.price, duration_minutes: service.durationMinutes }
-      : { id: '', name: '', description: '', contraindications: '', cost: '', duration_minutes: 60 }
+      ? { id: service.id, name: service.title, description: service.description || '', contraindications: service.contraindications || '', cost: service.price, material_cost: service.materialCost, duration_minutes: service.durationMinutes }
+      : { id: '', name: '', description: '', contraindications: '', cost: '', material_cost: 0, duration_minutes: 60 }
     serviceEditorOpen.value = true
   }
 
   async function saveService() {
-    const payload = { name: serviceForm.value.name, description: serviceForm.value.description, contraindications: serviceForm.value.contraindications, cost: serviceForm.value.cost, duration_minutes: serviceForm.value.duration_minutes }
+    const payload = { name: serviceForm.value.name, description: serviceForm.value.description, contraindications: serviceForm.value.contraindications, cost: serviceForm.value.cost, material_cost: serviceForm.value.material_cost, duration_minutes: serviceForm.value.duration_minutes }
     try {
       const path = serviceForm.value.id ? `/services/services/${serviceForm.value.id}/` : '/services/services/'
       await apiRequest(path, { method: serviceForm.value.id ? 'PATCH' : 'POST', body: JSON.stringify(payload) })
@@ -637,6 +850,7 @@ export function useZakolyuka() {
 
   watch([selectedServiceId, selectedDate], () => {
     selectedTime.value = ''
+    waitlistJoined.value = false
     if (bookingOpen.value) loadAvailability()
   })
   watch(bookingOpen, (open) => { if (open) loadAvailability() })
@@ -659,12 +873,15 @@ export function useZakolyuka() {
     goToStaffSection, goToClientSection,
     firstName, lastName, staffActive, clientActive, services, notifications, statistics, monthlyStatistics, revenue, overviewRevenue,
     statsPeriod, revenueChart, loadAnalytics, clientSearch, filteredClients, selectedClient, bookingBusy,
+    expenses, expenseForm, saveExpense, deleteExpense, waitlistJoined, joinWaitlist,
+    clientConfirmVisit, requestReschedule, resolveReschedule, saveRescheduledBooking, rescheduleForm, saveVisitNotes, sendAftercare, applyAftercareTemplate, visitNotesBusy, selectedAftercareTemplate, aftercareTemplates, downloadCalendar,
+    scheduleExportRange, scheduleExportBusy, exportSchedule,
     availableSlots, selectedDate, selectedTime, selectedServiceId, selectedService, bookingOpen,
     bookingContactMethod, bookingContactValue, bookingDetail, certificateOrders,
     giftCertificateOpen, giftCertificateBusy, giftCertificateForm,
     toast, pageError, loading, availabilityLoading, serviceEditorOpen, profileForm, serviceForm,
     scheduleForm, exceptionForm, schedules, exceptions, clients, allStaffBookings, historyBookings,
-    clientBookings, popularServiceStats, canAccessDashboard, unread, userName, userInitial, staffTitle, todayLabel, appointment, staffBookings,
+    clientBookings, popularServiceStats, canAccessDashboard, unread, bookingsRescheduleCount, userName, userInitial, staffTitle, todayLabel, appointment, staffBookings,
     popularServices, submitAuth, logout, book, cancelBooking,
     confirmBooking, completeBooking, markRead, markNotificationRead, formatNotificationDate, loadDashboard,
     openBookingDetails, contactUrl, openGiftCertificate, createGiftCertificate, issueGiftCertificate, copyCertificateCode,

@@ -1,6 +1,7 @@
 from rest_framework import serializers
-from .models import Booking
+from .models import Booking, Expense, WaitlistEntry
 from datetime import timedelta, datetime
+from decimal import Decimal
 from django.db import transaction
 from apps.users.models import Client
 from django.utils import timezone
@@ -31,6 +32,12 @@ class BookingSerializer(serializers.ModelSerializer):
             "end_time",
             "status",
             "completed_on",
+            "client_confirmed",
+            "reschedule_requested",
+            "cosmetologist_notes",
+            "aftercare_instructions",
+            "next_visit_date",
+            "material_cost",
             "total_price",
             "contact_method",
             "contact_value",
@@ -43,6 +50,12 @@ class BookingSerializer(serializers.ModelSerializer):
             "client_name",
             "status",
             "completed_on",
+            "client_confirmed",
+            "reschedule_requested",
+            "cosmetologist_notes",
+            "aftercare_instructions",
+            "next_visit_date",
+            "material_cost",
             "total_price",
             "end_time",
             "created_at",
@@ -51,6 +64,25 @@ class BookingSerializer(serializers.ModelSerializer):
 
     def get_client_name(self, booking):
         return booking.client.get_full_name() or booking.client.username
+
+    def get_fields(self):
+        fields = super().get_fields()
+        request = self.context.get("request")
+        if not request or getattr(request.user, "role", None) != Client.Role.COSMETOLOGIST:
+            fields.pop("cosmetologist_notes", None)
+            fields.pop("material_cost", None)
+        return fields
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        request = self.context.get("request")
+        if (
+            request
+            and getattr(request.user, "role", None) != Client.Role.COSMETOLOGIST
+            and instance.status != Booking.Status.COMPLETED
+        ):
+            data.pop("aftercare_instructions", None)
+        return data
 
     def create(self, validated_data):
         with transaction.atomic():
@@ -72,6 +104,7 @@ class BookingSerializer(serializers.ModelSerializer):
             self.validate_booking_conflicts(date, start_time, end_time)
             validated_data.update({
                 "total_price": service.cost,
+                "material_cost": service.material_cost,
                 "end_time": end_time,
             })
             booking = Booking.objects.create(**validated_data)
@@ -125,11 +158,19 @@ class BookingSerializer(serializers.ModelSerializer):
 
             validated_data.update({
                 "total_price": service.cost,
+                "material_cost": service.material_cost,
                 "end_time": end_time,
             })
 
             for field, value in validated_data.items():
                 setattr(booking, field, value)
+            if (
+                service.pk != instance.service_id
+                or date != instance.date
+                or start_time != instance.start_time
+            ):
+                booking.reschedule_requested = False
+                booking.client_confirmed = False
             booking.save()
             return booking
 
@@ -205,3 +246,44 @@ class BookingSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 "Conflict with another booking"
             )
+
+
+class ExpenseSerializer(serializers.ModelSerializer):
+    amount = serializers.DecimalField(
+        max_digits=12, decimal_places=2, min_value=Decimal("0.01")
+    )
+
+    class Meta:
+        model = Expense
+        fields = ["id", "date", "amount", "category", "description", "created_at"]
+        read_only_fields = ["id", "created_at"]
+
+
+class VisitNotesSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Booking
+        fields = ["cosmetologist_notes", "aftercare_instructions", "next_visit_date"]
+
+    def validate_next_visit_date(self, value):
+        if value and value < timezone.localdate():
+            raise serializers.ValidationError("Next visit date cannot be in the past.")
+        return value
+
+
+class WaitlistEntrySerializer(serializers.ModelSerializer):
+    service_name = serializers.CharField(source="service.name", read_only=True)
+
+    class Meta:
+        model = WaitlistEntry
+        fields = ["id", "service", "service_name", "date", "notified_at", "created_at"]
+        read_only_fields = ["id", "notified_at", "created_at"]
+
+    def validate_date(self, value):
+        if value < timezone.localdate():
+            raise serializers.ValidationError("Cannot join a waitlist for a past date.")
+        return value
+
+    def validate_service(self, value):
+        if not value.is_active:
+            raise serializers.ValidationError("This service is inactive.")
+        return value

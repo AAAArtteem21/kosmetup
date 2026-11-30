@@ -14,6 +14,7 @@ class Service(models.Model):
     description = models.TextField()
     contraindications = models.TextField(blank=True)
     cost = models.DecimalField(max_digits=12, decimal_places=2)
+    material_cost = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     duration_minutes = models.PositiveIntegerField()
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -25,6 +26,10 @@ class Service(models.Model):
             models.CheckConstraint(
                 condition=Q(cost__gte=0),
                 name="service_cost_non_negative",
+            ),
+            models.CheckConstraint(
+                condition=Q(material_cost__gte=0),
+                name="service_material_cost_non_negative",
             ),
             models.CheckConstraint(
                 condition=Q(duration_minutes__gt=0),

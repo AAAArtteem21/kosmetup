@@ -156,6 +156,7 @@ class NotificationTaskTests(TestCase):
             "\u041d\u0430\u043f\u043e\u043c\u0438\u043d\u0430\u0435\u043c: \u0437\u0430\u0432\u0442\u0440\u0430 \u0443 \u0432\u0430\u0441 \u0437\u0430\u043f\u0438\u0441\u044c \u043d\u0430 08:00.",
             reminder.message,
         )
+        self.assertIn("\u041f\u043e\u0434\u0442\u0432\u0435\u0440\u0434\u0438\u0442\u0435 \u0432\u0438\u0437\u0438\u0442", reminder.message)
         self.assertFalse(Notification.objects.filter(
             booking=pending,
             notification_type=Notification.NotificationType.BOOKING_REMINDER,

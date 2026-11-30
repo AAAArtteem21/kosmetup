@@ -17,7 +17,7 @@ from apps.services.models import Service
 from apps.users.models import Client
 from apps.schedule.models import Schedule
 from .serializers import BookingSerializer
-from .models import Booking
+from .models import Booking, Expense, WaitlistEntry
 
 
 def future_date():
@@ -193,6 +193,151 @@ class BookingApiTests(APITestCase):
         self.assertEqual(stats.data["total_revenue"], Decimal("200.00"))
         popular = self.client.get(reverse("booking-popular-services"))
         self.assertEqual(popular.data[0]["booking_count"], 2)
+
+    def test_profit_includes_service_material_costs_and_logged_expenses(self):
+        self.service.material_cost = Decimal("12.50")
+        self.service.save(update_fields=["material_cost"])
+        self.client.force_authenticate(self.client_user)
+        with patch("apps.bookings.views.send_notification.delay"):
+            created = self.create_booking()
+        booking = Booking.objects.get(pk=created.data["id"])
+        self.assertEqual(booking.material_cost, Decimal("12.50"))
+
+        self.client.force_authenticate(self.cosmetologist)
+        with patch("apps.bookings.views.send_notification.delay"):
+            self.client.post(reverse("booking-confirm", args=[booking.pk]))
+        self.client.post(reverse("booking-complete", args=[booking.pk]))
+        Expense.objects.create(
+            date=date.today(), amount=Decimal("5.00"),
+            category=Expense.Category.RENT, description="Room",
+        )
+
+        response = self.client.get(reverse("booking-revenue"), {
+            "date_from": date.today().isoformat(),
+            "date_to": date.today().isoformat(),
+        })
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["total_revenue"], Decimal("80.00"))
+        self.assertEqual(response.data["procedure_costs"], Decimal("12.50"))
+        self.assertEqual(response.data["total_expenses"], Decimal("5.00"))
+        self.assertEqual(response.data["net_profit"], Decimal("62.50"))
+
+    def test_rescheduling_notifies_client_and_waitlist_for_the_released_slot(self):
+        another_client = Client.objects.create_user(
+            username="waitlist-client", email="waitlist@example.com",
+            password="Strong-Password-932!xyz",
+        )
+        self.client.force_authenticate(self.client_user)
+        with patch("apps.bookings.views.send_notification.delay"):
+            created = self.create_booking()
+        WaitlistEntry.objects.create(
+            client=another_client, service=self.service, date=self.day,
+        )
+
+        self.client.force_authenticate(self.cosmetologist)
+        with patch("apps.bookings.views.send_notification.delay"):
+            response = self.client.patch(
+                reverse("booking-detail", args=[created.data["id"]]),
+                {"start_time": "12:00"}, format="json",
+            )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        booking = Booking.objects.get(pk=created.data["id"])
+        self.assertEqual(booking.start_time, time(12))
+        self.assertTrue(Notification.objects.filter(
+            booking=booking,
+            notification_type=Notification.NotificationType.BOOKING_RESCHEDULED,
+        ).exists())
+        self.assertTrue(Notification.objects.filter(
+            recipient=another_client,
+            booking=booking,
+            notification_type=Notification.NotificationType.WAITLIST_OPENING,
+        ).exists())
+        self.assertIsNotNone(WaitlistEntry.objects.get(client=another_client).notified_at)
+
+    def test_completed_visit_notes_aftercare_and_followup_date_are_private_and_sendable(self):
+        booking = Booking.objects.create(
+            client=self.client_user, service=self.service, date=self.day,
+            start_time=time(10), end_time=time(11),
+            status=Booking.Status.COMPLETED, completed_on=date.today(),
+            total_price=self.service.cost,
+        )
+        self.client.force_authenticate(self.cosmetologist)
+        response = self.client.patch(
+            reverse("booking-visit-notes", args=[booking.pk]),
+            {
+                "cosmetologist_notes": "Кожа спокойная",
+                "aftercare_instructions": "Мягкий уход",
+                "next_visit_date": (date.today() + timedelta(days=30)).isoformat(),
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(response.data["cosmetologist_notes"], "Кожа спокойная")
+        self.assertEqual(response.data["aftercare_instructions"], "Мягкий уход")
+        self.assertEqual(
+            response.data["next_visit_date"],
+            (date.today() + timedelta(days=30)).isoformat(),
+        )
+
+        self.client.force_authenticate(self.client_user)
+        client_response = self.client.get(reverse("booking-detail", args=[booking.pk]))
+        self.assertNotIn("cosmetologist_notes", client_response.data)
+        self.assertNotIn("material_cost", client_response.data)
+        self.assertEqual(client_response.data["aftercare_instructions"], "Мягкий уход")
+        self.assertEqual(
+            client_response.data["next_visit_date"],
+            (date.today() + timedelta(days=30)).isoformat(),
+        )
+
+        self.client.force_authenticate(self.cosmetologist)
+        with patch("apps.bookings.views.send_notification.delay"):
+            sent = self.client.post(reverse("booking-send-aftercare", args=[booking.pk]))
+        self.assertEqual(sent.status_code, status.HTTP_202_ACCEPTED)
+        self.assertTrue(Notification.objects.filter(
+            booking=booking,
+            recipient=self.client_user,
+            notification_type=Notification.NotificationType.AFTERCARE,
+            message__contains="Мягкий уход",
+        ).exists())
+
+    def test_schedule_export_is_staff_only_and_respects_date_range(self):
+        self.client_user.first_name = "=1+1"
+        self.client_user.save(update_fields=["first_name"])
+        included = Booking.objects.create(
+            client=self.client_user, service=self.service, date=self.day,
+            start_time=time(10), end_time=time(11), total_price=self.service.cost,
+        )
+        Booking.objects.create(
+            client=self.client_user, service=self.service,
+            date=self.day + timedelta(days=1), start_time=time(10),
+            end_time=time(11), total_price=self.service.cost,
+        )
+        Booking.objects.create(
+            client=self.client_user, service=self.service, date=self.day,
+            start_time=time(12), end_time=time(13),
+            status=Booking.Status.CANCELLED, total_price=self.service.cost,
+        )
+        self.client.force_authenticate(self.client_user)
+        denied = self.client.get(reverse("booking-export-schedule"), {
+            "date_from": self.day.isoformat(), "date_to": self.day.isoformat(),
+        })
+        self.assertEqual(denied.status_code, status.HTTP_403_FORBIDDEN)
+
+        self.client.force_authenticate(self.cosmetologist)
+        response = self.client.get(reverse("booking-export-schedule"), {
+            "date_from": self.day.isoformat(), "date_to": self.day.isoformat(),
+        })
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIn("text/csv", response["Content-Type"])
+        csv_content = response.content.decode("utf-8-sig")
+        self.assertIn("'=1+1", csv_content)
+        self.assertIn(self.service.name, csv_content)
+        self.assertIn(included.date.isoformat(), csv_content)
+        self.assertNotIn("Отменена", csv_content)
+        self.assertNotIn(
+            (self.day + timedelta(days=1)).isoformat(),
+            csv_content,
+        )
 
     def test_statistics_revenue_and_popularity_share_the_requested_date_range(self):
         today = date.today()

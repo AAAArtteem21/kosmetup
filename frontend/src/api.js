@@ -39,12 +39,13 @@ async function refreshAccessToken() {
 }
 
 export async function apiRequest(path, options = {}, canRefresh = true) {
-  const headers = new Headers(options.headers || {})
-  if (options.body && !(options.body instanceof FormData)) headers.set('Content-Type', 'application/json')
+  const { responseType, ...requestOptions } = options
+  const headers = new Headers(requestOptions.headers || {})
+  if (requestOptions.body && !(requestOptions.body instanceof FormData)) headers.set('Content-Type', 'application/json')
   const access = localStorage.getItem(ACCESS_KEY)
   if (access) headers.set('Authorization', `Bearer ${access}`)
 
-  const response = await fetch(`${API_ROOT}${path}`, { ...options, headers })
+  const response = await fetch(`${API_ROOT}${path}`, { ...requestOptions, headers })
   if (response.status === 401 && canRefresh && await refreshAccessToken()) {
     return apiRequest(path, options, false)
   }
@@ -58,6 +59,7 @@ export async function apiRequest(path, options = {}, canRefresh = true) {
     throw error
   }
   if (response.status === 204) return null
+  if (responseType === 'blob') return response.blob()
   const body = await response.text()
   if (!body.trim()) return null
   return JSON.parse(body)

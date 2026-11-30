@@ -119,7 +119,8 @@ def create_booking_reminders():
                     notification_type=Notification.NotificationType.BOOKING_REMINDER,
                     message=(
                         f"Напоминаем: завтра у вас запись на "
-                        f"{booking.start_time.strftime('%H:%M')}."
+                        f"{booking.start_time.strftime('%H:%M')}.\n"
+                        "Подтвердите визит или запросите перенос в личном кабинете Zakolyuka."
                     ),
                 )
 
