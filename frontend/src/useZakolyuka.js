@@ -99,7 +99,9 @@ export function useZakolyuka() {
   const availabilityLoading = ref(false)
   const serviceEditorOpen = ref(false)
   const profileForm = ref({ email: '', first_name: '', last_name: '', care_notes: '' })
-  const serviceForm = ref({ id: '', name: '', description: '', contraindications: '', cost: '', duration_minutes: 60 })
+  const serviceForm = ref({ id: '', name: '', description: '', contraindications: '', cost: '', duration_minutes: 60, image: '' })
+  const serviceFile = ref(null)
+  const serviceImagePreview = ref('')
   const scheduleForm = ref({ id: '', weekday: 0, start_time: '09:00', end_time: '17:00', is_active: true })
   const exceptionForm = ref({ id: '', date: todayDate, is_day_off: true, start_time: '', end_time: '', reason: '' })
 
@@ -258,7 +260,8 @@ export function useZakolyuka() {
         price: Number(item.cost),
         materialCost: Number(item.material_cost || 0),
         isActive: item.is_active,
-        image: imageSet[index % imageSet.length],
+        hasImage: Boolean(item.image),
+        image: item.image || imageSet[index % imageSet.length],
       }))
       bookings.value = resultList(bookingData)
       if (!selectedServiceId.value && services.value.length) selectedServiceId.value = services.value[0].id
@@ -740,19 +743,51 @@ export function useZakolyuka() {
     }
   }
 
+  function resetServiceImage() {
+    if (serviceImagePreview.value.startsWith('blob:')) URL.revokeObjectURL(serviceImagePreview.value)
+    serviceFile.value = null
+    serviceImagePreview.value = ''
+  }
+
+  function selectServiceFile(event) {
+    resetServiceImage()
+    serviceFile.value = event.target.files?.[0] || null
+    serviceImagePreview.value = serviceFile.value
+      ? URL.createObjectURL(serviceFile.value)
+      : serviceForm.value.image || ''
+  }
+
+  function closeServiceEditor() {
+    serviceEditorOpen.value = false
+    resetServiceImage()
+  }
+
   function editService(service = null) {
+    resetServiceImage()
     serviceForm.value = service
-      ? { id: service.id, name: service.title, description: service.description || '', contraindications: service.contraindications || '', cost: service.price, material_cost: service.materialCost, duration_minutes: service.durationMinutes }
-      : { id: '', name: '', description: '', contraindications: '', cost: '', material_cost: 0, duration_minutes: 60 }
+      ? { id: service.id, name: service.title, description: service.description || '', contraindications: service.contraindications || '', cost: service.price, material_cost: service.materialCost, duration_minutes: service.durationMinutes, image: service.hasImage ? service.image : '' }
+      : { id: '', name: '', description: '', contraindications: '', cost: '', material_cost: 0, duration_minutes: 60, image: '' }
+    serviceImagePreview.value = serviceForm.value.image
     serviceEditorOpen.value = true
   }
 
   async function saveService() {
-    const payload = { name: serviceForm.value.name, description: serviceForm.value.description, contraindications: serviceForm.value.contraindications, cost: serviceForm.value.cost, material_cost: serviceForm.value.material_cost, duration_minutes: serviceForm.value.duration_minutes }
+    const payload = new FormData()
+    for (const [key, value] of Object.entries({
+      name: serviceForm.value.name,
+      description: serviceForm.value.description,
+      contraindications: serviceForm.value.contraindications,
+      cost: serviceForm.value.cost,
+      material_cost: serviceForm.value.material_cost,
+      duration_minutes: serviceForm.value.duration_minutes,
+    })) {
+      payload.append(key, value ?? '')
+    }
+    if (serviceFile.value) payload.append('image', serviceFile.value)
     try {
       const path = serviceForm.value.id ? `/services/services/${serviceForm.value.id}/` : '/services/services/'
-      await apiRequest(path, { method: serviceForm.value.id ? 'PATCH' : 'POST', body: JSON.stringify(payload) })
-      serviceEditorOpen.value = false
+      await apiRequest(path, { method: serviceForm.value.id ? 'PATCH' : 'POST', body: payload })
+      closeServiceEditor()
       await loadDashboard()
       showToast('Услуга сохранена')
     } catch (error) {
@@ -879,14 +914,14 @@ export function useZakolyuka() {
     availableSlots, selectedDate, selectedTime, selectedServiceId, selectedService, bookingOpen,
     bookingContactMethod, bookingContactValue, bookingDetail, certificateOrders,
     giftCertificateOpen, giftCertificateBusy, giftCertificateForm,
-    toast, pageError, loading, availabilityLoading, serviceEditorOpen, profileForm, serviceForm,
+    toast, pageError, loading, availabilityLoading, serviceEditorOpen, profileForm, serviceForm, serviceFile, serviceImagePreview,
     scheduleForm, exceptionForm, schedules, exceptions, clients, allStaffBookings, historyBookings,
     clientBookings, popularServiceStats, canAccessDashboard, unread, bookingsRescheduleCount, userName, userInitial, staffTitle, todayLabel, appointment, staffBookings,
     popularServices, submitAuth, logout, book, cancelBooking,
     confirmBooking, completeBooking, markRead, markNotificationRead, formatNotificationDate, loadDashboard,
     openBookingDetails, contactUrl, openGiftCertificate, createGiftCertificate, issueGiftCertificate, copyCertificateCode,
     portfolioWorks, portfolioForm, portfolioFile, portfolioPreview, portfolioBusy, selectPortfolioFile, uploadPortfolioWork, deletePortfolioWork, togglePortfolioLike, openPortfolioWork,
-    saveProfile, editService, saveService, archiveService, editSchedule, saveSchedule, toggleSchedule, removeSchedule,
+    saveProfile, editService, saveService, closeServiceEditor, selectServiceFile, archiveService, editSchedule, saveSchedule, toggleSchedule, removeSchedule,
     saveException, deleteException, showToast, openBooking, goToRole,
   }
 }

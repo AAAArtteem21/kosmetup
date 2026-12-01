@@ -13,6 +13,7 @@ class Service(models.Model):
     name = models.CharField(max_length=100)
     description = models.TextField()
     contraindications = models.TextField(blank=True)
+    image = models.FileField(upload_to="services/%Y/%m/", blank=True)
     cost = models.DecimalField(max_digits=12, decimal_places=2)
     material_cost = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     duration_minutes = models.PositiveIntegerField()

@@ -24,7 +24,7 @@ const {
   isStaff, todayDate, authReady, user, authError, authBusy, registerMode, username, email, password,
   firstName, lastName, staffActive, clientActive, services, notifications, statistics, monthlyStatistics, revenue, overviewRevenue,
   schedules, exceptions, clients, allStaffBookings, clientBookings, popularServiceStats, certificateOrders,
-  serviceEditorOpen, profileForm, serviceForm, scheduleForm, exceptionForm,
+  serviceEditorOpen, profileForm, serviceForm, serviceFile, serviceImagePreview, selectServiceFile, closeServiceEditor, scheduleForm, exceptionForm,
   availableSlots, selectedDate, selectedTime, selectedServiceId, selectedService, bookingOpen,
   bookingContactMethod, bookingContactValue, bookingDetail,
   statsPeriod, revenueChart, clientSearch, filteredClients, selectedClient, bookingBusy,
@@ -140,7 +140,7 @@ const weekdays = ['Понедельник', 'Вторник', 'Среда', 'Ч�
               <div class="section-head"><div><div class="eyebrow">ВЫБИРАЮТ ЧАЩЕ</div><h2>Популярные услуги</h2></div><button class="text-link" @click="goToStaffSection(staffNav[3].label)">Все услуги <ArrowRight :size="15" /></button></div>
               <div class="service-grid compact-services">
                 <button v-for="service in popularServices" :key="service.id" class="service-card" @click="editService(service)">
-                  <img :src="service.image" :alt="service.title" /><span class="mock-tag">МАКЕТ</span><span class="service-arrow"><ArrowDownRight :size="15" /></span><strong>{{ service.title }}</strong><small>{{ service.price.toLocaleString('ru-RU') }} ₴ <span>· {{ service.duration }}</span></small>
+                  <img :src="service.image" :alt="service.title" /><span v-if="!service.hasImage" class="mock-tag">МАКЕТ</span><span class="service-arrow"><ArrowDownRight :size="15" /></span><strong>{{ service.title }}</strong><small>{{ service.price.toLocaleString('ru-RU') }} ₴ <span>· {{ service.duration }}</span></small>
                 </button>
               </div>
             </section>
@@ -161,7 +161,7 @@ const weekdays = ['Понедельник', 'Вторник', 'Среда', 'Ч�
 
             <section v-if="staffActive === staffNav[3].label" class="surface management-panel">
               <div class="section-head"><div><div class="eyebrow">КАТАЛОГ</div><h2>Услуги</h2></div><button class="primary-button compact-button" @click="editService()"><Plus :size="15" /> Добавить услугу</button></div>
-              <div class="staff-service-list"><article v-for="service in services" :key="service.id" class="staff-service"><img :src="service.image" :alt="service.title" /><span class="mock-tag">МАКЕТ</span><div class="staff-service-copy"><strong>{{ service.title }}</strong><small>{{ service.description }}</small><small v-if="service.contraindications" class="contraindication-note"><strong>Противопоказания:</strong> {{ service.contraindications }}</small><span>{{ service.duration }} · {{ service.price.toLocaleString('ru-RU') }} ₴ · материалы {{ service.materialCost.toLocaleString('ru-RU') }} ₴ <i v-if="!service.isActive">· скрыта</i></span></div><button class="quiet-action" @click="editService(service)">Изменить</button><button class="quiet-action danger-action" :disabled="!service.isActive" @click="archiveService(service.id)">Скрыть</button></article></div>
+              <div class="staff-service-list"><article v-for="service in services" :key="service.id" class="staff-service"><img :src="service.image" :alt="service.title" /><span v-if="!service.hasImage" class="mock-tag">МАКЕТ</span><div class="staff-service-copy"><strong>{{ service.title }}</strong><small>{{ service.description }}</small><small v-if="service.contraindications" class="contraindication-note"><strong>Противопоказания:</strong> {{ service.contraindications }}</small><span>{{ service.duration }} · {{ service.price.toLocaleString('ru-RU') }} ₴ · материалы {{ service.materialCost.toLocaleString('ru-RU') }} ₴ <i v-if="!service.isActive">· скрыта</i></span></div><button class="quiet-action" @click="editService(service)">Изменить</button><button class="quiet-action danger-action" :disabled="!service.isActive" @click="archiveService(service.id)">Скрыть</button></article></div>
             </section>
 
             <section v-if="staffActive === staffNav[4].label" class="management-panel schedule-layout">
@@ -231,7 +231,7 @@ const weekdays = ['Понедельник', 'Вторник', 'Среда', 'Ч�
 
             <section v-if="clientActive === clientNav[0].label" class="client-section next-visit">
               <div class="section-head"><div><div class="eyebrow">ВАШЕ СЛЕДУЮЩЕЕ ПОСЕЩЕНИЕ</div><h2>Ближайшая запись</h2></div><button class="text-link" @click="goToClientSection(clientNav[2].label)">Все записи <ArrowRight :size="15" /></button></div>
-              <div v-if="appointment" class="appointment-card"><img :src="services.find(s => s.id === appointment.service)?.image || studioPhotos.facial" :alt="appointment.serviceName" /><span class="mock-tag appointment-mock">&#1052;&#1040;&#1050;&#1045;&#1058;</span><div class="appointment-info"><div class="appointment-date"><CalendarDays :size="15" /> {{ appointment.dateLabel }} <span>&#183;</span> {{ appointment.timeLabel }}</div><strong>{{ appointment.serviceName }}</strong><small>Zakolyuka <span>&#183;</span> {{ services.find(s => s.id === appointment.service)?.duration || "" }}</small></div><span class="status-pill" :class="{ waiting: appointment.status === 'pending' }">{{ appointment.statusLabel }}</span><button class="more-button" aria-label="Cancel appointment" @click="cancelBooking(appointment.id)"><X :size="15" /></button></div>
+              <div v-if="appointment" class="appointment-card"><img :src="services.find(s => s.id === appointment.service)?.image || studioPhotos.facial" :alt="appointment.serviceName" /><span v-if="!services.find(s => s.id === appointment.service)?.hasImage" class="mock-tag appointment-mock">&#1052;&#1040;&#1050;&#1045;&#1058;</span><div class="appointment-info"><div class="appointment-date"><CalendarDays :size="15" /> {{ appointment.dateLabel }} <span>&#183;</span> {{ appointment.timeLabel }}</div><strong>{{ appointment.serviceName }}</strong><small>Zakolyuka <span>&#183;</span> {{ services.find(s => s.id === appointment.service)?.duration || "" }}</small></div><span class="status-pill" :class="{ waiting: appointment.status === 'pending' }">{{ appointment.statusLabel }}</span><button class="more-button" aria-label="Cancel appointment" @click="cancelBooking(appointment.id)"><X :size="15" /></button></div>
               <div v-else class="empty-appointment"><span>Пока нет запланированных визитов</span><button class="text-link" @click="bookingOpen = true">Выбрать время <ArrowRight :size="15" /></button></div>
             </section>
 
@@ -239,7 +239,7 @@ const weekdays = ['Понедельник', 'Вторник', 'Среда', 'Ч�
               <div class="section-head"><div><div class="eyebrow">ПРОФЕССИОНАЛЬНЫЙ УХОД</div><h2>Наши услуги</h2></div><button v-if="clientActive === clientNav[0].label" class="text-link" @click="goToClientSection(clientNav[1].label)">Все услуги <ArrowRight :size="15" /></button></div>
               <div class="service-grid">
                 <button v-for="service in services" :key="service.id" class="service-card" @click="openBooking(service)">
-                  <img :src="service.image" :alt="service.title" /><span class="mock-tag">МАКЕТ</span><span class="service-arrow"><ArrowRight :size="15" /></span><strong>{{ service.title }}</strong><small>{{ service.price.toLocaleString('ru-RU') }} ₴ <span>· {{ service.duration }}</span></small>
+                  <img :src="service.image" :alt="service.title" /><span v-if="!service.hasImage" class="mock-tag">МАКЕТ</span><span class="service-arrow"><ArrowRight :size="15" /></span><strong>{{ service.title }}</strong><small>{{ service.price.toLocaleString('ru-RU') }} ₴ <span>· {{ service.duration }}</span></small>
                 </button>
               </div>
             </section>
@@ -318,11 +318,22 @@ const weekdays = ['Понедельник', 'Вторник', 'Среда', 'Ч�
       </div>
     </Transition>
     <Transition name="modal">
-      <div v-if="serviceEditorOpen" class="modal-backdrop" @click.self="serviceEditorOpen = false">
+      <div v-if="serviceEditorOpen" class="modal-backdrop" @click.self="closeServiceEditor">
         <section class="booking-modal" role="dialog" aria-modal="true" aria-labelledby="service-editor-title">
-          <button class="modal-close" aria-label="Закрыть" @click="serviceEditorOpen = false"><X :size="19" /></button>
+          <button class="modal-close" aria-label="Закрыть" @click="closeServiceEditor"><X :size="19" /></button>
           <div class="eyebrow">КАТАЛОГ УСЛУГ</div><h2 id="service-editor-title">{{ serviceForm.id ? 'Изменить услугу' : 'Новая услуга' }}</h2>
-          <form class="service-editor-form" @submit.prevent="saveService"><label class="field-label">Название<input v-model="serviceForm.name" maxlength="100" required /></label><label class="field-label">Описание<textarea v-model="serviceForm.description" rows="3" required /></label><label class="field-label">Противопоказания<textarea v-model="serviceForm.contraindications" rows="3" maxlength="3000" placeholder="Например: активное воспаление, индивидуальная непереносимость"></textarea><small>Укажите важные ограничения для клиента.</small></label><div class="editor-grid"><label class="field-label">Стоимость, ₴<input v-model.number="serviceForm.cost" type="number" min="0" step="0.01" required /></label><label class="field-label">Материалы на процедуру, ₴<input v-model.number="serviceForm.material_cost" type="number" min="0" step="0.01" required /><small>Себестоимость материалов для одного визита.</small></label><label class="field-label">Длительность, минут<input v-model.number="serviceForm.duration_minutes" type="number" min="1" step="1" required /></label></div><button class="primary-button modal-submit"><Check :size="16" /> Сохранить услугу</button></form>
+          <form class="service-editor-form" @submit.prevent="saveService">
+            <label class="field-label">Название<input v-model="serviceForm.name" maxlength="100" required /></label>
+            <label class="field-label">Описание<textarea v-model="serviceForm.description" rows="3" required /></label>
+            <label class="field-label">Противопоказания<textarea v-model="serviceForm.contraindications" rows="3" maxlength="3000" placeholder="Например: активное воспаление, индивидуальная непереносимость"></textarea><small>Укажите важные ограничения для клиента.</small></label>
+            <label class="field-label">Фото услуги
+              <span class="portfolio-file service-image-file"><Images :size="18" /><span>{{ serviceFile?.name || 'Выберите фото услуги' }}</span><input type="file" accept="image/jpeg,image/png,image/webp" @change="selectServiceFile" /></span>
+              <small>JPG, PNG или WebP, до 8 МБ. Если фото не выбрано, останется стандартная картинка.</small>
+            </label>
+            <img v-if="serviceImagePreview" class="service-image-preview" :src="serviceImagePreview" :alt="serviceForm.name || 'Фото услуги'" />
+            <div class="editor-grid"><label class="field-label">Стоимость, ₴<input v-model.number="serviceForm.cost" type="number" min="0" step="0.01" required /></label><label class="field-label">Материалы на процедуру, ₴<input v-model.number="serviceForm.material_cost" type="number" min="0" step="0.01" required /><small>Себестоимость материалов для одного визита.</small></label><label class="field-label">Длительность, минут<input v-model.number="serviceForm.duration_minutes" type="number" min="1" step="1" required /></label></div>
+            <button class="primary-button modal-submit"><Check :size="16" /> Сохранить услугу</button>
+          </form>
         </section>
       </div>
     </Transition>

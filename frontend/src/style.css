@@ -55,3 +55,5 @@
   .profile-form input{display:block;width:100%;min-width:0;height:42px;margin:0;padding:0 12px;border:1px solid #e5d8d0;border-radius:7px;background:#fffdfa;color:#40332e;font:inherit;font-size:13px}
   .profile-form input:disabled{background:#f4efeb;color:#786a64;cursor:not-allowed}
 }
+
+.service-image-file{margin-top:7px}.service-editor-form .service-image-file input{height:100%;margin:0;padding:0;border:0}.service-image-preview{width:100%;max-height:220px;aspect-ratio:16/9;object-fit:cover;border-radius:8px;background:#f5ece7}
