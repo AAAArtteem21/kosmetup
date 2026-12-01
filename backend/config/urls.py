@@ -1,7 +1,8 @@
 from django.contrib import admin
 from django.urls import path, include
 from django.conf import settings
-from django.conf.urls.static import static
+from django.http import Http404
+from django.views.static import serve as serve_static_file
 from rest_framework.permissions import AllowAny
 from drf_spectacular.views import (
     SpectacularAPIView,
@@ -15,6 +16,13 @@ from rest_framework_simplejwt.views import (
 )
 
 from apps.users.views import MeView, RegisterView
+
+
+def serve_media_file(request, path):
+    if not settings.DEBUG and not settings.SERVE_MEDIA_FILES:
+        raise Http404
+    return serve_static_file(request, path, document_root=settings.MEDIA_ROOT)
+
 
 urlpatterns = [
     path("admin/", admin.site.urls),
@@ -44,7 +52,5 @@ urlpatterns = [
     path("api/gift-certificates/", include("apps.gift_certificates.urls")),
     path("api/notifications/", include("apps.notifications.urls")),
     path("api/portfolio/", include("apps.portfolio.urls")),
+    path("media/<path:path>", serve_media_file, name="media-file"),
 ]
-
-if settings.DEBUG:
-    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

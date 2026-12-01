@@ -1,0 +1,146 @@
+services:
+  - type: web
+    name: kosmetup-api
+    runtime: docker
+    region: frankfurt
+    plan: 0.5c-512mb
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: .
+    dockerCommand: >-
+      sh -c 'python manage.py migrate --noinput &&
+      exec gunicorn config.wsgi:application --bind 0.0.0.0:${PORT:-10000}
+      --workers=2 --access-logfile=- --error-logfile=-'
+    healthCheckPath: /api/schema/
+    numInstances: 1
+    disk:
+      name: kosmetup-media
+      mountPath: /app/media
+      sizeGB: 1
+    envVars:
+      - fromGroup: kosmetup-production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: kosmetup-db
+          property: connectionString
+      - key: REDIS_HOST
+        fromService:
+          type: keyvalue
+          name: kosmetup-redis
+          property: host
+      - key: REDIS_PORT
+        fromService:
+          type: keyvalue
+          name: kosmetup-redis
+          property: port
+      - key: FRONTEND_HOST
+        fromService:
+          type: static
+          name: kosmetup-frontend
+          property: host
+      - key: SERVE_MEDIA_FILES
+        value: "true"
+
+  - type: worker
+    name: kosmetup-worker
+    runtime: docker
+    region: frankfurt
+    plan: 0.5c-512mb
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: .
+    dockerCommand: celery -A config worker --loglevel=info
+    envVars:
+      - fromGroup: kosmetup-production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: kosmetup-db
+          property: connectionString
+      - key: REDIS_HOST
+        fromService:
+          type: keyvalue
+          name: kosmetup-redis
+          property: host
+      - key: REDIS_PORT
+        fromService:
+          type: keyvalue
+          name: kosmetup-redis
+          property: port
+
+  - type: worker
+    name: kosmetup-beat
+    runtime: docker
+    region: frankfurt
+    plan: 0.5c-512mb
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: .
+    dockerCommand: celery -A config beat --loglevel=info
+    envVars:
+      - fromGroup: kosmetup-production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: kosmetup-db
+          property: connectionString
+      - key: REDIS_HOST
+        fromService:
+          type: keyvalue
+          name: kosmetup-redis
+          property: host
+      - key: REDIS_PORT
+        fromService:
+          type: keyvalue
+          name: kosmetup-redis
+          property: port
+
+  - type: web
+    name: kosmetup-frontend
+    runtime: static
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    envVars:
+      - key: VITE_API_HOST
+        fromService:
+          type: web
+          name: kosmetup-api
+          property: host
+
+  - type: keyvalue
+    name: kosmetup-redis
+    region: frankfurt
+    plan: 256mb
+    maxmemoryPolicy: noeviction
+    persistenceMode: journal-snapshot
+    ipAllowList: []
+
+databases:
+  - name: kosmetup-db
+    region: frankfurt
+    plan: basic-256mb
+    databaseName: kosmetup
+    user: kosmetup
+    ipAllowList: []
+
+envVarGroups:
+  - name: kosmetup-production
+    envVars:
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DEBUG
+        value: "false"
+      - key: SECURE_SSL_REDIRECT
+        value: "true"
+      - key: EMAIL_BACKEND
+        value: django.core.mail.backends.smtp.EmailBackend
+      - key: EMAIL_HOST
+        sync: false
+      - key: EMAIL_PORT
+        value: 587
+      - key: EMAIL_HOST_USER
+        sync: false
+      - key: EMAIL_HOST_PASSWORD
+        sync: false
+      - key: EMAIL_USE_TLS
+        value: "true"
+      - key: EMAIL_USE_SSL
+        value: "false"
+      - key: DEFAULT_FROM_EMAIL
+        sync: false

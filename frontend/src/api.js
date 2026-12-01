@@ -1,4 +1,5 @@
-const API_ROOT = '/api'
+const API_HOST = import.meta.env.VITE_API_HOST
+const API_ROOT = API_HOST ? `https://${API_HOST}/api` : '/api'
 const ACCESS_KEY = 'zakolyuka.access'
 const REFRESH_KEY = 'zakolyuka.refresh'
 
