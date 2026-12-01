@@ -72,6 +72,34 @@ class ScheduleApiTests(APITestCase):
         self.assertEqual(len(response.data), 1)
         self.assertEqual(str(future.pk), response.data[0]["id"])
 
+    def test_cosmetologist_can_manage_weekly_hours_and_clients_only_see_active_hours(self):
+        self.client.force_authenticate(self.client_user)
+        denied = self.client.post(reverse("schedule-list"), {
+            "weekday": 1, "start_time": "09:00", "end_time": "12:00",
+        }, format="json")
+        self.assertEqual(denied.status_code, status.HTTP_403_FORBIDDEN)
+
+        self.client.force_authenticate(self.cosmetologist)
+        created = self.client.post(reverse("schedule-list"), {
+            "weekday": 1, "start_time": "09:00", "end_time": "12:00",
+        }, format="json")
+        self.assertEqual(created.status_code, status.HTTP_201_CREATED, created.data)
+
+        self.client.force_authenticate(self.client_user)
+        visible = self.client.get(reverse("schedule-list"))
+        self.assertEqual(visible.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(visible.data), 1)
+
+        self.client.force_authenticate(self.cosmetologist)
+        disabled = self.client.delete(
+            reverse("schedule-detail", args=[created.data["id"]])
+        )
+        self.assertEqual(disabled.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(Schedule.objects.get(pk=created.data["id"]).is_active)
+
+        self.client.force_authenticate(self.client_user)
+        self.assertEqual(self.client.get(reverse("schedule-list")).data, [])
+
 
 class AvailabilityApiTests(APITestCase):
     def setUp(self):

@@ -62,10 +62,10 @@ jobs:
         with:
           python-version: "3.13"
           cache: pip
-          cache-dependency-path: backend/requirements.txt
+          cache-dependency-path: backend/requirements-test.txt
 
       - name: Install dependencies
-        run: python -m pip install -r backend/requirements.txt
+        run: python -m pip install -r backend/requirements-test.txt
 
       - name: Check Django configuration
         working-directory: backend
@@ -77,10 +77,12 @@ jobs:
 
       - name: Run tests
         working-directory: backend
-        run: python manage.py test
+        run: |
+          python -m coverage run manage.py test
+          python -m coverage report
 
   frontend:
-    name: Build Vue frontend
+    name: Test and build Vue frontend
     runs-on: ubuntu-latest
     steps:
       - name: Check out source
@@ -96,6 +98,14 @@ jobs:
       - name: Install frontend dependencies
         working-directory: frontend
         run: npm ci
+
+      - name: Audit frontend dependencies
+        working-directory: frontend
+        run: npm audit --audit-level=moderate
+
+      - name: Run frontend tests
+        working-directory: frontend
+        run: npm test
 
       - name: Build frontend
         working-directory: frontend

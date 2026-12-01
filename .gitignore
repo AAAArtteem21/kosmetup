@@ -13,6 +13,8 @@ venv/
 staticfiles/
 media/
 .pytest_cache/
+.coverage
+htmlcov/
 db.sqlite3
 frontend/node_modules/
 frontend/dist/

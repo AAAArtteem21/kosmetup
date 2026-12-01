@@ -63,9 +63,23 @@ docker compose exec web python manage.py createsuperuser
 
 ## Проверки и CI/CD
 
-GitHub Actions проверяет конфигурацию Django, миграции и backend тесты с PostgreSQL/Redis, затем отдельно собирает Vue production bundle. После успешных проверок workflow собирает Docker образ; push в `main` и теги `v*` публикуют его в GitHub Container Registry. Автоматический деплой на сервер требует отдельно настроенного хоста и секретов.
+GitHub Actions проверяет конфигурацию Django, миграции и backend-тесты с PostgreSQL/Redis, требует не менее 85% покрытия backend-кода, проверяет frontend-зависимости через `npm audit`, запускает frontend-тесты и собирает Vue production bundle. После успешных проверок workflow собирает Docker-образ; push в `main` и теги `v*` публикуют его в GitHub Container Registry. Workflow не выполняет деплой на VPS.
 
-Backend проверки локально запускаются из `backend/` командой `python manage.py test`.
+Backend-тесты и проверка покрытия локально запускаются из `backend/`:
+
+```bash
+python -m pip install -r requirements-test.txt
+python -m coverage run manage.py test
+python -m coverage report
+```
+
+Frontend-тесты и production-сборка запускаются из `frontend/`:
+
+```bash
+npm ci
+npm test
+npm run build
+```
 
 ## Дизайн
 

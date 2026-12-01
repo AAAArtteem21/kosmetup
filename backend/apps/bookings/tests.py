@@ -339,6 +339,67 @@ class BookingApiTests(APITestCase):
             csv_content,
         )
 
+    def test_expenses_are_staff_only_filterable_and_editable(self):
+        self.client.force_authenticate(self.cosmetologist)
+        first = self.client.post(reverse("expense-list"), {
+            "date": self.day.isoformat(),
+            "amount": "25.50",
+            "category": Expense.Category.RENT,
+            "description": "Studio rent",
+        }, format="json")
+        second = self.client.post(reverse("expense-list"), {
+            "date": (self.day + timedelta(days=1)).isoformat(),
+            "amount": "12.00",
+            "category": Expense.Category.MATERIALS,
+        }, format="json")
+        self.assertEqual(first.status_code, status.HTTP_201_CREATED, first.data)
+        self.assertEqual(second.status_code, status.HTTP_201_CREATED, second.data)
+
+        filtered = self.client.get(reverse("expense-list"), {
+            "date_from": self.day.isoformat(),
+            "date_to": self.day.isoformat(),
+        })
+        self.assertEqual(filtered.status_code, status.HTTP_200_OK)
+        self.assertEqual([item["id"] for item in filtered.data], [first.data["id"]])
+
+        updated = self.client.patch(
+            reverse("expense-detail", args=[first.data["id"]]),
+            {"amount": "30.00"},
+            format="json",
+        )
+        self.assertEqual(updated.status_code, status.HTTP_200_OK, updated.data)
+        self.assertEqual(updated.data["amount"], "30.00")
+
+        self.client.force_authenticate(self.client_user)
+        denied = self.client.get(reverse("expense-list"))
+        self.assertEqual(denied.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_waitlist_is_client_scoped_and_rejects_past_dates(self):
+        another_client = Client.objects.create_user(
+            username="waitlist-owner",
+            email="waitlist-owner@example.com",
+            password="Strong-Password-932!xyz",
+        )
+        self.client.force_authenticate(self.client_user)
+        created = self.client.post(reverse("waitlist-list"), {
+            "service": str(self.service.pk),
+            "date": self.day.isoformat(),
+        }, format="json")
+        self.assertEqual(created.status_code, status.HTTP_201_CREATED, created.data)
+
+        rejected = self.client.post(reverse("waitlist-list"), {
+            "service": str(self.service.pk),
+            "date": (date.today() - timedelta(days=1)).isoformat(),
+        }, format="json")
+        self.assertEqual(rejected.status_code, status.HTTP_400_BAD_REQUEST)
+
+        self.client.force_authenticate(another_client)
+        self.assertEqual(self.client.get(reverse("waitlist-list")).data, [])
+        hidden = self.client.delete(
+            reverse("waitlist-detail", args=[created.data["id"]])
+        )
+        self.assertEqual(hidden.status_code, status.HTTP_404_NOT_FOUND)
+
     def test_statistics_revenue_and_popularity_share_the_requested_date_range(self):
         today = date.today()
         month_start = today.replace(day=1)
