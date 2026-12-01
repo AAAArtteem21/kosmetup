@@ -24,6 +24,19 @@ class OpenApiEndpointTests(APITestCase):
         self.assertEqual(redoc.status_code, status.HTTP_200_OK)
 
 
+class HealthEndpointTests(APITestCase):
+    def test_health_endpoint_is_public_and_reports_service_status(self):
+        response = self.client.get(reverse("health"))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.json(), {"status": "ok"})
+
+    def test_health_endpoint_only_accepts_get(self):
+        response = self.client.post(reverse("health"))
+
+        self.assertEqual(response.status_code, status.HTTP_405_METHOD_NOT_ALLOWED)
+
+
 class ProductionMediaServingTests(APITestCase):
     def test_media_is_served_when_explicitly_enabled(self):
         with TemporaryDirectory() as media_dir:

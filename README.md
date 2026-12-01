@@ -43,7 +43,7 @@ python manage.py runserver
 
 Для локальной разработки укажите `DB_ENGINE=django.db.backends.sqlite3` и `DB_NAME=db.sqlite3` в корневом `.env`, либо запустите PostgreSQL и Redis через Compose. Django загружает настройки из корневого `.env`.
 
-API доступно на `/api/`; OpenAPI схема — `/api/schema/`, Swagger UI — `/api/docs/`, ReDoc — `/api/redoc/`; Django admin — `/admin/`.
+API доступно на `/api/`; проверка доступности backend — `GET /api/health/` (возвращает `{"status":"ok"}`); OpenAPI схема — `/api/schema/`, Swagger UI — `/api/docs/`, ReDoc — `/api/redoc/`; Django admin — `/admin/`.
 
 ## Docker Compose
 

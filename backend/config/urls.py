@@ -1,7 +1,8 @@
 from django.contrib import admin
 from django.urls import path, include
 from django.conf import settings
-from django.http import Http404
+from django.http import Http404, JsonResponse
+from django.views.decorators.http import require_GET
 from django.views.static import serve as serve_static_file
 from rest_framework.permissions import AllowAny
 from drf_spectacular.views import (
@@ -24,8 +25,14 @@ def serve_media_file(request, path):
     return serve_static_file(request, path, document_root=settings.MEDIA_ROOT)
 
 
+@require_GET
+def health(request):
+    return JsonResponse({"status": "ok"})
+
+
 urlpatterns = [
     path("admin/", admin.site.urls),
+    path("api/health/", health, name="health"),
     path(
         "api/schema/",
         SpectacularAPIView.as_view(permission_classes=[AllowAny]),
