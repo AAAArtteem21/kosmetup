@@ -37,6 +37,23 @@ function resultList(value) {
   return Array.isArray(value) ? value : (value?.results || [])
 }
 
+export function filterStaffBookings(bookings, search, status) {
+  const query = search.trim().toLocaleLowerCase('ru-RU')
+  return bookings.filter((booking) => {
+    const matchesStatus = status === 'all'
+      || (status === 'reschedule'
+        ? booking.reschedule_requested
+        : booking.status === status)
+    const matchesSearch = !query || [
+      booking.clientName,
+      booking.client_email,
+      booking.contact_value,
+      booking.serviceName,
+    ].join(' ').toLocaleLowerCase('ru-RU').includes(query)
+    return matchesStatus && matchesSearch
+  })
+}
+
 export function useZakolyuka() {
   let availabilityRequestId = 0
   const isStaff = window.location.pathname.replace(/\/+$/, '') === '/staff'
@@ -75,6 +92,8 @@ export function useZakolyuka() {
   const scheduleExportBusy = ref(false)
   const expenses = ref([])
   const expenseForm = ref({ date: localDate(), amount: '', category: 'materials', description: '' })
+  const staffBookingSearch = ref('')
+  const staffBookingStatus = ref('all')
   const clientSearch = ref('')
   const selectedClient = ref(null)
   const bookingBusy = ref(false)
@@ -144,6 +163,11 @@ export function useZakolyuka() {
   const appointment = computed(() => activeBookings.value[0] || null)
   const staffBookings = computed(() => activeBookings.value.slice(0, 5))
   const allStaffBookings = computed(() => activeBookings.value)
+  const filteredStaffBookings = computed(() => filterStaffBookings(
+    allStaffBookings.value,
+    staffBookingSearch.value,
+    staffBookingStatus.value,
+  ))
   const bookingsRescheduleCount = computed(() => activeBookings.value.filter((booking) => booking.reschedule_requested).length)
   const clientBookings = computed(() => mappedBookings.value
     .sort((a, b) => `${b.date} ${b.start_time}`.localeCompare(`${a.date} ${a.start_time}`)))
@@ -908,6 +932,7 @@ export function useZakolyuka() {
     goToStaffSection, goToClientSection,
     firstName, lastName, staffActive, clientActive, services, notifications, statistics, monthlyStatistics, revenue, overviewRevenue,
     statsPeriod, revenueChart, loadAnalytics, clientSearch, filteredClients, selectedClient, bookingBusy,
+    staffBookingSearch, staffBookingStatus, filteredStaffBookings,
     expenses, expenseForm, saveExpense, deleteExpense, waitlistJoined, joinWaitlist,
     clientConfirmVisit, requestReschedule, resolveReschedule, saveRescheduledBooking, rescheduleForm, saveVisitNotes, sendAftercare, applyAftercareTemplate, visitNotesBusy, selectedAftercareTemplate, aftercareTemplates, downloadCalendar,
     scheduleExportRange, scheduleExportBusy, exportSchedule,

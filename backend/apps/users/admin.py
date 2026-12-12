@@ -34,8 +34,18 @@ class ClientAdmin(UserAdmin):
         if not request.user.is_superuser:
             self.message_user(request, "Only a superuser can assign this role.", level="error")
             return
+
+        if queryset.count() != 1:
+            self.message_user(request, "Select exactly one user for the cosmetologist account.", level="error")
+            return
+
+        selected_user = queryset.first()
+        if Client.objects.filter(role=Client.Role.COSMETOLOGIST).exclude(pk=selected_user.pk).exists():
+            self.message_user(request, "Only one cosmetologist account is allowed.", level="error")
+            return
+
         queryset.update(role=Client.Role.COSMETOLOGIST)
-        self.message_user(request, "Cosmetologist role assigned to selected users.")
+        self.message_user(request, "Cosmetologist role assigned to the selected user.")
 
     def get_actions(self, request):
         actions = super().get_actions(request)
@@ -46,4 +56,4 @@ class ClientAdmin(UserAdmin):
 
 admin.site.site_header = "Zakolyuka — администрирование"
 admin.site.site_title = "Zakolyuka"
-admin.site.index_title = "User and booking management"
+admin.site.index_title = "Studio management"

@@ -28,6 +28,7 @@ const {
   availableSlots, selectedDate, selectedTime, selectedServiceId, selectedService, bookingOpen,
   bookingContactMethod, bookingContactValue, bookingDetail,
   statsPeriod, revenueChart, clientSearch, filteredClients, selectedClient, bookingBusy,
+  staffBookingSearch, staffBookingStatus, filteredStaffBookings,
   expenses, expenseForm, saveExpense, deleteExpense, waitlistJoined, joinWaitlist,
   clientConfirmVisit, requestReschedule, resolveReschedule, saveRescheduledBooking, rescheduleForm, saveVisitNotes, sendAftercare, applyAftercareTemplate, visitNotesBusy, selectedAftercareTemplate, aftercareTemplates, downloadCalendar,
   scheduleExportRange, scheduleExportBusy, exportSchedule,
@@ -107,7 +108,7 @@ const weekdays = ['Понедельник', 'Вторник', 'Среда', 'Ч�
           <div class="board-content">
             <div v-if="pageError" class="api-error">{{ pageError }} <button @click="loadDashboard">Retry</button></div>
             <template v-if="staffActive === staffNav[0].label">
-            <section class="staff-hero" :style="{ backgroundImage: `linear-gradient(90deg, rgba(60,35,29,.63), rgba(60,35,29,.04)), url('${studioPhotos.portrait}')` }">
+            <section class="staff-hero" :style="{ backgroundImage: `linear-gradient(90deg, rgba(65,35,48,.63), rgba(65,35,48,.04)), url('${studioPhotos.portrait}')` }">
               <span class="mock-tag">МАКЕТ · ФОТО</span>
               <div class="hero-copy"><div class="eyebrow light-eyebrow">{{ todayLabel }}</div><h1>{{ staffTitle }}<br /><em>в Zakolyuka</em></h1><p>&#1057;&#1077;&#1075;&#1086;&#1076;&#1085;&#1103; &#1074; &#1088;&#1072;&#1089;&#1087;&#1080;&#1089;&#1072;&#1085;&#1080;&#1080; {{ allStaffBookings.length }} &#1079;&#1072;&#1087;&#1080;&#1089;&#1077;&#1081;.<br />&#1055;&#1083;&#1072;&#1085;&#1080;&#1088;&#1091;&#1081;&#1090;&#1077; &#1089;&#1074;&#1086;&#1081; &#1076;&#1077;&#1085;&#1100; &#1074; &#1086;&#1076;&#1085;&#1086;&#1084; &#1084;&#1077;&#1089;&#1090;&#1077;.</p><button class="hero-link" @click="goToStaffSection(staffNav[4].label)">Открыть расписание <ArrowRight :size="15" /></button></div>
               <div class="hero-caption">{{ userName }} <span>?</span> &#1082;&#1086;&#1089;&#1084;&#1077;&#1090;&#1086;&#1083;&#1086;&#1075;</div>
@@ -148,8 +149,10 @@ const weekdays = ['Понедельник', 'Вторник', 'Среда', 'Ч�
 
             <section v-if="staffActive === staffNav[1].label" class="surface management-panel">
               <div class="section-head"><div><div class="eyebrow">РАСПИСАНИЕ СТУДИИ</div><h2>Записи клиентов</h2></div><button class="text-link" @click="loadDashboard">Обновить <ArrowRight :size="15" /></button></div>
+              <div class="booking-tools"><label class="booking-search"><Search :size="16" /><input v-model="staffBookingSearch" type="search" placeholder="Поиск: клиент, услуга, контакт" /></label><label class="booking-filter"><span>Статус</span><select v-model="staffBookingStatus"><option value="all">Все активные</option><option value="pending">Ожидают подтверждения</option><option value="confirmed">Подтверждены</option><option value="reschedule">Нужен перенос</option></select></label></div>
               <div v-if="!allStaffBookings.length" class="empty-appointment">Активных записей пока нет</div>
-              <div v-for="booking in allStaffBookings" :key="booking.id" class="management-row"><div><strong>{{ booking.clientName }}</strong><small>{{ booking.serviceName }} · {{ booking.dateLabel }}, {{ booking.timeLabel }}</small><small v-if="booking.reschedule_requested" class="attention-note">Клиент просит перенос</small><small v-else-if="booking.client_confirmed">Клиент подтвердил визит</small></div><span class="status-pill" :class="{ waiting: booking.status === 'pending' }">{{ booking.statusLabel }}</span><button v-if="booking.reschedule_requested" class="quiet-action" @click="resolveReschedule(booking.id)">Запрос обработан</button><button v-if="booking.status === 'pending'" class="mini-action" @click="confirmBooking(booking.id)">Подтвердить</button><button v-else class="mini-action" @click="completeBooking(booking.id)">Завершить</button><button class="quiet-action" @click="cancelBooking(booking.id)">Отменить</button><button class="quiet-action" @click="openBookingDetails(booking)">Подробнее</button></div>
+              <div v-else-if="!filteredStaffBookings.length" class="empty-appointment">По выбранным условиям записей не найдено</div>
+              <div v-for="booking in filteredStaffBookings" :key="booking.id" class="management-row"><div><strong>{{ booking.clientName }}</strong><small>{{ booking.serviceName }} · {{ booking.dateLabel }}, {{ booking.timeLabel }}</small><small v-if="booking.reschedule_requested" class="attention-note">Клиент просит перенос</small><small v-else-if="booking.client_confirmed">Клиент подтвердил визит</small></div><span class="status-pill" :class="{ waiting: booking.status === 'pending' }">{{ booking.statusLabel }}</span><button v-if="booking.reschedule_requested" class="quiet-action" @click="resolveReschedule(booking.id)">Запрос обработан</button><button v-if="booking.status === 'pending'" class="mini-action" @click="confirmBooking(booking.id)">Подтвердить</button><button v-else class="mini-action" @click="completeBooking(booking.id)">Завершить</button><button class="quiet-action" @click="cancelBooking(booking.id)">Отменить</button><button class="quiet-action" @click="openBookingDetails(booking)">Подробнее</button></div>
             </section>
 
             <section v-if="staffActive === staffNav[2].label" class="surface management-panel">
@@ -223,7 +226,7 @@ const weekdays = ['Понедельник', 'Вторник', 'Среда', 'Ч�
         <div class="board-main client-main">
                     <div class="board-content client-content">
             <div v-if="pageError" class="api-error">{{ pageError }} <button @click="loadDashboard">Retry</button></div>
-            <section v-if="clientActive === clientNav[0].label" class="client-hero" :style="{ backgroundImage: `linear-gradient(90deg, rgba(44,27,23,.58), rgba(44,27,23,0) 76%), url('${studioPhotos.hero}')` }">
+            <section v-if="clientActive === clientNav[0].label" class="client-hero" :style="{ backgroundImage: `linear-gradient(90deg, rgba(65,35,48,.58), rgba(65,35,48,0) 76%), url('${studioPhotos.hero}')` }">
               <span class="mock-tag">МАКЕТ · ФОТО</span>
               <div class="client-hero-copy"><div class="eyebrow light-eyebrow">СТУДИЯ ЗАБОТЫ О СЕБЕ</div><h1>Красота —<br />в вашем ритме</h1><p>Мягкий уход, внимание к деталям<br />и время только для вас.</p><button class="primary-button" @click="openBooking()">Записаться онлайн <ArrowRight :size="16" /></button></div>
               <div class="hero-dots"><i class="selected"></i><i></i><i></i></div>
@@ -275,7 +278,7 @@ const weekdays = ['Понедельник', 'Вторник', 'Среда', 'Ч�
                 <div v-for="notification in notifications" :key="notification.id" class="notice-row" role="button" tabindex="0" @click="markNotificationRead(notification.id)"><span class="notice-icon" :class="notification.is_read ? 'tan' : 'green'"><Check v-if="notification.is_read" :size="16" /><Bell v-else :size="16" /></span><div><strong>{{ notification.message }}</strong><small>{{ formatNotificationDate(notification.created_at) }}</small></div><i v-if="!notification.is_read" class="unread-dot"></i></div>
                 <div v-if="!notifications.length" class="notice-empty">&#1053;&#1077;&#1090; &#1091;&#1074;&#1077;&#1076;&#1086;&#1084;&#1083;&#1077;&#1085;&#1080;&#1081;</div>
               </section>
-              <section v-if="clientActive === clientNav[0].label" class="gift-card" :style="{ backgroundImage: `linear-gradient(90deg, rgba(62,39,32,.58), rgba(62,39,32,.08)), url('${studioPhotos.care}')` }"><span class="mock-tag">МАКЕТ · ФОТО</span><span class="eyebrow light-eyebrow">ПОДАРОЧНЫЙ СЕРТИФИКАТ</span><h2>Подарите<br />заботу близким</h2><p>Небольшой повод<br />почувствовать себя лучше.</p><button type="button" class="gift-button" @click="openGiftCertificate">Узнать подробнее <ArrowRight :size="14" /></button></section>
+              <section v-if="clientActive === clientNav[0].label" class="gift-card" :style="{ backgroundImage: `linear-gradient(90deg, rgba(65,35,48,.58), rgba(65,35,48,.08)), url('${studioPhotos.care}')` }"><span class="mock-tag">МАКЕТ · ФОТО</span><span class="eyebrow light-eyebrow">ПОДАРОЧНЫЙ СЕРТИФИКАТ</span><h2>Подарите<br />заботу близким</h2><p>Небольшой повод<br />почувствовать себя лучше.</p><button type="button" class="gift-button" @click="openGiftCertificate">Узнать подробнее <ArrowRight :size="14" /></button></section>
             </div>
           </div>
         </div>

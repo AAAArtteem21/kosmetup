@@ -70,14 +70,29 @@ class PortfolioApiTests(APITestCase):
         )
         self.assertEqual(created.status_code, status.HTTP_201_CREATED)
         work_id = created.data["id"]
+        PortfolioWork.objects.create(image=self.make_upload(), title="Second work")
 
         self.client.force_authenticate(self.client_user)
         detail_url = f"{self.list_url}{work_id}/"
         listed = self.client.get(self.list_url)
         self.assertEqual(listed.status_code, status.HTTP_200_OK)
-        self.assertEqual(listed.data[0]["title"], "Demo work")
+        self.assertEqual({work["title"] for work in listed.data}, {"Demo work", "Second work"})
         self.assertFalse(listed.data[0]["is_liked"])
 
+        second_client = Client.objects.create_user(
+            username="portfolio_client_2",
+            email="portfolio-client-2@example.com",
+            password="demo-password",
+            role=Client.Role.CLIENT,
+        )
+        self.client.force_authenticate(second_client)
+        second_client_works = self.client.get(self.list_url)
+        self.assertEqual(
+            {work["title"] for work in second_client_works.data},
+            {"Demo work", "Second work"},
+        )
+
+        self.client.force_authenticate(self.client_user)
         liked = self.client.post(f"{detail_url}like/")
         self.assertEqual(liked.status_code, status.HTTP_200_OK)
         self.assertTrue(liked.data["is_liked"])

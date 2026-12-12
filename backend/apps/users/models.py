@@ -15,6 +15,13 @@ class Client(AbstractUser):
 
     class Meta:
         ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["role"],
+                condition=models.Q(role="cosmetologist"),
+                name="unique_cosmetologist_account",
+            ),
+        ]
 
     def __str__(self):
         return self.username

@@ -1,9 +1,12 @@
 from io import StringIO
 import tempfile
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from django.contrib import admin
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db import IntegrityError
 from django.urls import reverse
 from django.test import TestCase, override_settings
 from rest_framework import status
@@ -117,6 +120,52 @@ class AuthenticationTests(APITestCase):
 
     def test_client_is_registered_with_user_admin(self):
         self.assertIsInstance(admin.site._registry[Client], ClientAdmin)
+
+    def test_only_one_cosmetologist_account_is_allowed(self):
+        Client.objects.create_user(
+            username="first-cosmetologist",
+            email="first-cosmetologist@example.com",
+            password=self.password,
+            role=Client.Role.COSMETOLOGIST,
+        )
+        second_user = Client.objects.create_user(
+            username="second-cosmetologist",
+            email="second-cosmetologist@example.com",
+            password=self.password,
+        )
+
+        second_user.role = Client.Role.COSMETOLOGIST
+        with self.assertRaises(IntegrityError):
+            second_user.save(update_fields=["role"])
+
+    def test_admin_action_refuses_to_assign_a_second_cosmetologist(self):
+        Client.objects.create_user(
+            username="first-cosmetologist",
+            email="first-cosmetologist@example.com",
+            password=self.password,
+            role=Client.Role.COSMETOLOGIST,
+        )
+        second_user = Client.objects.create_user(
+            username="second-cosmetologist",
+            email="second-cosmetologist@example.com",
+            password=self.password,
+        )
+        superuser = Client.objects.create_superuser(
+            username="admin",
+            email="admin@example.com",
+            password=self.password,
+        )
+        client_admin = ClientAdmin(Client, admin.site)
+
+        with patch.object(client_admin, "message_user") as message_user:
+            client_admin.grant_cosmetologist_role(
+                SimpleNamespace(user=superuser),
+                Client.objects.filter(pk=second_user.pk),
+            )
+
+        second_user.refresh_from_db()
+        self.assertEqual(second_user.role, Client.Role.CLIENT)
+        message_user.assert_called_once()
 
 
 class SeedDemoCommandTests(TestCase):
