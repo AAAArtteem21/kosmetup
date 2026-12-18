@@ -6,7 +6,8 @@ from django.db import models
 
 class PortfolioWork(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    image = models.FileField(upload_to="portfolio/%Y/%m/")
+    image = models.FileField(upload_to="portfolio/%Y/%m/", blank=True)
+    video = models.FileField(upload_to="portfolio/videos/%Y/%m/", blank=True)
     title = models.CharField(max_length=120)
     caption = models.TextField(blank=True, max_length=1200)
     views_count = models.PositiveIntegerField(default=0)
@@ -19,6 +20,10 @@ class PortfolioWork(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+
+    @property
+    def media_type(self):
+        return "video" if self.video else "image"
 
     @property
     def likes_count(self):

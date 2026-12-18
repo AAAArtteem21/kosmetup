@@ -5,7 +5,7 @@ from .models import PortfolioWork
 
 @admin.register(PortfolioWork)
 class PortfolioWorkAdmin(admin.ModelAdmin):
-    list_display = ("title", "views_count", "likes_count", "created_at")
+    list_display = ("title", "media_type", "views_count", "likes_count", "created_at")
     search_fields = ("title", "caption")
     date_hierarchy = "created_at"
     ordering = ("-created_at",)
@@ -18,7 +18,7 @@ class PortfolioWorkAdmin(admin.ModelAdmin):
         return obj.likes_count
 
     def delete_model(self, request, obj):
-        stored_image = obj.image
+        stored_files = [stored for stored in (obj.image, obj.video) if stored]
         super().delete_model(request, obj)
-        if stored_image:
-            stored_image.delete(save=False)
+        for stored in stored_files:
+            stored.delete(save=False)

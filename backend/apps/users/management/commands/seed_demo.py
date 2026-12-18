@@ -85,20 +85,31 @@ class Command(BaseCommand):
 
     def _services(self):
         data = [
-            ("\u0427\u0438\u0441\u0442\u043a\u0430 \u043b\u0438\u0446\u0430", "\u0414\u0435\u043b\u0438\u043a\u0430\u0442\u043d\u043e\u0435 \u043e\u0447\u0438\u0449\u0435\u043d\u0438\u0435 \u0438 \u0443\u0445\u043e\u0434 \u043f\u043e \u0442\u0438\u043f\u0443 \u043a\u043e\u0436\u0438.", "\u0410\u043a\u0442\u0438\u0432\u043d\u044b\u0435 \u0432\u043e\u0441\u043f\u0430\u043b\u0435\u043d\u0438\u044f, \u043e\u0441\u0442\u0440\u044b\u0435 \u0438\u043d\u0444\u0435\u043a\u0446\u0438\u0438 \u043a\u043e\u0436\u0438, \u0441\u0432\u0435\u0436\u0438\u0435 \u043f\u043e\u0432\u0440\u0435\u0436\u0434\u0435\u043d\u0438\u044f.", Decimal("2000.00"), 60),
-            ("\u041f\u0438\u043b\u0438\u043d\u0433", "\u041e\u0431\u043d\u043e\u0432\u043b\u044f\u044e\u0449\u0430\u044f \u043f\u0440\u043e\u0446\u0435\u0434\u0443\u0440\u0430 \u0434\u043b\u044f \u0440\u043e\u0432\u043d\u043e\u0433\u043e \u0442\u043e\u043d\u0430 \u043a\u043e\u0436\u0438.", "\u0411\u0435\u0440\u0435\u043c\u0435\u043d\u043d\u043e\u0441\u0442\u044c, \u0430\u043a\u0442\u0438\u0432\u043d\u044b\u0439 \u0433\u0435\u0440\u043f\u0435\u0441, \u043f\u043e\u0432\u0440\u0435\u0436\u0434\u0451\u043d\u043d\u0430\u044f \u043a\u043e\u0436\u0430 \u0438\u043b\u0438 \u043f\u0440\u0438\u0451\u043c \u0438\u0437\u043e\u0442\u0440\u0435\u0442\u0438\u043d\u043e\u0438\u043d\u0430.", Decimal("2500.00"), 45),
-            ("\u0423\u0445\u043e\u0434\u043e\u0432\u0430\u044f \u043f\u0440\u043e\u0446\u0435\u0434\u0443\u0440\u0430", "\u0423\u0432\u043b\u0430\u0436\u043d\u0435\u043d\u0438\u0435 \u0438 \u0432\u043e\u0441\u0441\u0442\u0430\u043d\u043e\u0432\u043b\u0435\u043d\u0438\u0435 \u0437\u0430\u0449\u0438\u0442\u043d\u043e\u0433\u043e \u0431\u0430\u0440\u044c\u0435\u0440\u0430.", "\u0418\u043d\u0434\u0438\u0432\u0438\u0434\u0443\u0430\u043b\u044c\u043d\u0430\u044f \u043d\u0435\u043f\u0435\u0440\u0435\u043d\u043e\u0441\u0438\u043c\u043e\u0441\u0442\u044c \u043a\u043e\u043c\u043f\u043e\u043d\u0435\u043d\u0442\u043e\u0432, \u043e\u0442\u043a\u0440\u044b\u0442\u044b\u0435 \u043f\u043e\u0432\u0440\u0435\u0436\u0434\u0435\u043d\u0438\u044f \u043a\u043e\u0436\u0438.", Decimal("3000.00"), 75),
-            ("\u041c\u0430\u0441\u0441\u0430\u0436 \u043b\u0438\u0446\u0430", "\u0420\u0430\u0441\u0441\u043b\u0430\u0431\u043b\u044f\u044e\u0449\u0438\u0439 \u043c\u0430\u0441\u0441\u0430\u0436 \u0434\u043b\u044f \u0442\u043e\u043d\u0443\u0441\u0430 \u0438 \u0441\u0438\u044f\u043d\u0438\u044f \u043a\u043e\u0436\u0438.", "\u041e\u0441\u0442\u0440\u044b\u0435 \u0432\u043e\u0441\u043f\u0430\u043b\u0435\u043d\u0438\u044f \u0438 \u0438\u043d\u0444\u0435\u043a\u0446\u0438\u0438 \u043a\u043e\u0436\u0438, \u043d\u0435\u0434\u0430\u0432\u043d\u0438\u0435 \u0438\u043d\u044a\u0435\u043a\u0446\u0438\u0438 \u0438\u043b\u0438 \u043e\u043f\u0435\u0440\u0430\u0446\u0438\u0438.", Decimal("1800.00"), 40),
+            ("Чистка лица", "Деликатное очищение и уход по типу кожи.", "Активные воспаления, острые инфекции кожи, свежие повреждения.", Decimal("1500.00"), Decimal("2500.00"), "за процедуру", Decimal("250.00"), 60),
+            ("Пилинг", "Обновляющая процедура для ровного тона кожи.", "Беременность, активный герпес, повреждённая кожа или приём изотретиноина.", Decimal("1800.00"), Decimal("3500.00"), "за процедуру", Decimal("400.00"), 45),
+            ("Уходовая процедура", "Увлажнение и восстановление защитного барьера.", "Индивидуальная непереносимость компонентов, открытые повреждения кожи.", Decimal("1200.00"), Decimal("2800.00"), "за процедуру", Decimal("300.00"), 75),
+            ("Массаж лица", "Расслабляющий массаж для тонуса и сияния кожи.", "Острые воспаления и инфекции кожи, недавние инъекции или операции.", Decimal("1000.00"), Decimal("1800.00"), "за процедуру", Decimal("120.00"), 40),
+            ("Биоревитализация", "Инъекционное увлажнение и улучшение качества кожи.", "Беременность и лактация, аутоиммунные заболевания, аллергия на компоненты.", Decimal("2500.00"), Decimal("6000.00"), "за 1 мл", Decimal("900.00"), 45),
         ]
         services = []
-        for name, description, contraindications, cost, duration in data:
-            service, _ = Service.objects.get_or_create(name=name, defaults={
+        for name, description, contraindications, price_min, price_max, price_unit, material_cost, duration in data:
+            service, created = Service.objects.get_or_create(name=name, defaults={
                 "description": description, "contraindications": contraindications,
-                "cost": cost, "duration_minutes": duration,
+                "price_min": price_min, "price_max": price_max, "price_unit": price_unit,
+                "material_cost": material_cost, "duration_minutes": duration,
             })
+            changed = []
             if not service.contraindications:
                 service.contraindications = contraindications
-                service.save(update_fields=["contraindications", "updated_at"])
+                changed.append("contraindications")
+            if service.price_min == service.price_max and price_max > price_min:
+                service.price_min = price_min
+                service.price_max = price_max
+                changed.append("price_min")
+                changed.append("price_max")
+            if changed:
+                changed.append("updated_at")
+                service.save(update_fields=changed)
             services.append(service)
         return services
 
@@ -173,7 +184,10 @@ class Command(BaseCommand):
                     "service": service,
                     "end_time": end_time,
                     "status": status,
-                    "total_price": service.cost,
+                    "total_price": service.price_min,
+                    "price_max": service.price_max,
+                    "price_unit": service.price_unit,
+                    "material_cost": service.material_cost,
                     "contact_method": Booking.ContactMethod.TELEGRAM,
                     "contact_value": clients[client_index].username,
                 },
@@ -221,12 +235,29 @@ class Command(BaseCommand):
             },
         )
 
+    LEGACY_PORTFOLIO_TITLES = (
+        "МАКЕТ — Уход и сияние",
+        "МАКЕТ — Деликатная чистка",
+        "МАКЕТ — Увлажнение",
+    )
+
     def _portfolio_works(self, clients):
         fixture_dir = Path(__file__).resolve().parents[3] / "portfolio" / "fixtures"
+        for legacy in PortfolioWork.objects.filter(title__in=self.LEGACY_PORTFOLIO_TITLES):
+            stored_files = [stored for stored in (legacy.image, legacy.video) if stored]
+            legacy.delete()
+            for stored in stored_files:
+                stored.delete(save=False)
+
         works = [
-            ("\u041c\u0410\u041a\u0415\u0422 \u2014 \u0423\u0445\u043e\u0434 \u0438 \u0441\u0438\u044f\u043d\u0438\u0435", "\u0414\u0435\u043c\u043e-\u0444\u043e\u0442\u043e. \u041f\u043e\u0437\u0436\u0435 \u043a\u043e\u0441\u043c\u0435\u0442\u043e\u043b\u043e\u0433 \u0437\u0430\u043c\u0435\u043d\u0438\u0442 \u0435\u0433\u043e \u0441\u0432\u043e\u0438\u043c \u0441\u043d\u0438\u043c\u043a\u043e\u043c.", 24),
-            ("\u041c\u0410\u041a\u0415\u0422 \u2014 \u0414\u0435\u043b\u0438\u043a\u0430\u0442\u043d\u0430\u044f \u0447\u0438\u0441\u0442\u043a\u0430", "\u041f\u0440\u0438\u043c\u0435\u0440 \u043f\u043e\u0434\u043f\u0438\u0441\u0438 \u043a \u0440\u0430\u0431\u043e\u0442\u0435 \u0438 \u0441\u0447\u0451\u0442\u0447\u0438\u043a\u043e\u0432.", 17),
-            ("\u041c\u0410\u041a\u0415\u0422 \u2014 \u0423\u0432\u043b\u0430\u0436\u043d\u0435\u043d\u0438\u0435", "\u0422\u0435\u0441\u0442\u043e\u0432\u0430\u044f \u043f\u0443\u0431\u043b\u0438\u043a\u0430\u0446\u0438\u044f \u0434\u043b\u044f \u0433\u0430\u043b\u0435\u0440\u0435\u0438.", 9),
+            ("Уход и сияние", "Глубокое увлажнение и работа с микрорельефом кожи. Свежесть и ровный тон сразу после процедуры.", 24),
+            ("Деликатная чистка", "Очищение пор и работа с воспалениями без агрессии к защитному барьеру кожи.", 17),
+            ("Массаж лица", "Лимфодренажный массаж снимает напряжение, улучшает микроциркуляцию и подчёркивает овал лица.", 31),
+            ("Расслабляющий массаж", "Мягкая техника с маслами для глубокого расслабления и сияния кожи.", 14),
+            ("Домашний уход", "Подбор ухода для поддержания результата между визитами к косметологу.", 22),
+            ("Сияние без фильтров", "Естественное сияние кожи и лёгкий образ после уходовой процедуры.", 11),
+            ("Ритуал для кожи", "Спокойный уход, расслабление и забота о себе в тишине студии.", 19),
+            ("Образ к событию", "Ухоженная кожа и аккуратный макияж для особого случая.", 9),
         ]
         for index, (title, caption, views) in enumerate(works, start=1):
             work, created = PortfolioWork.objects.get_or_create(
@@ -234,8 +265,9 @@ class Command(BaseCommand):
                 defaults={"caption": caption, "views_count": views},
             )
             if created or not work.image:
-                image_path = fixture_dir / f"demo_portfolio_{index}.png"
+                image_path = fixture_dir / f"demo_portfolio_{index}.jpg"
                 work.image.save(image_path.name, ContentFile(image_path.read_bytes()), save=True)
             if created:
-                work.liked_by.add(*clients[:index])
+                like_count = ((index - 1) % len(clients)) + 1
+                work.liked_by.add(*clients[:like_count])
         return len(works)

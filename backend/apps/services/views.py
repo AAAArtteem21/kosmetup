@@ -1,7 +1,7 @@
 from django.shortcuts import render
 from .serializers import ServiceSerializer
 from rest_framework.viewsets import ModelViewSet
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from .models import Service
 from .permissions import IsCosmetologist
@@ -15,7 +15,7 @@ class ServiceViewset(ModelViewSet):
 
     def get_permissions(self):
         if self.action in ["list", "retrieve"]:
-            return [IsAuthenticated()]
+            return [AllowAny()]
         return [IsCosmetologist()]
 
     def destroy(self, request, *args, **kwargs):

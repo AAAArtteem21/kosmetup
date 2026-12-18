@@ -1,7 +1,7 @@
 from django.db.models import F
 from rest_framework.decorators import action
 from rest_framework.parsers import FormParser, MultiPartParser
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
@@ -20,13 +20,15 @@ class PortfolioWorkViewSet(ModelViewSet):
     def get_permissions(self):
         if self.action in {"create", "update", "partial_update", "destroy"}:
             return [IsCosmetologist()]
-        return [IsAuthenticated()]
+        if self.action in {"like", "view"}:
+            return [IsAuthenticated()]
+        return [AllowAny()]
 
     def perform_destroy(self, instance):
-        stored_image = instance.image
+        stored_files = [stored for stored in (instance.image, instance.video) if stored]
         instance.delete()
-        if stored_image:
-            stored_image.delete(save=False)
+        for stored in stored_files:
+            stored.delete(save=False)
 
     @action(detail=True, methods=["post"])
     def like(self, request, pk=None):
@@ -42,7 +44,8 @@ class PortfolioWorkViewSet(ModelViewSet):
 
     @action(detail=True, methods=["post"])
     def view(self, request, pk=None):
-        PortfolioWork.objects.filter(pk=self.get_object().pk).update(views_count=F("views_count") + 1)
         work = self.get_object()
+        PortfolioWork.objects.filter(pk=work.pk).update(views_count=F("views_count") + 1)
+        work.refresh_from_db(fields=["views_count"])
         return Response({"views_count": work.views_count})
 

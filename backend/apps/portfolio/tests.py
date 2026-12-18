@@ -39,9 +39,16 @@ class PortfolioApiTests(APITestCase):
 
     def make_upload(self):
         png = base64.b64decode(
-            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jXioAAAAASUVORK5CYII="
+            "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGM8Ma2CgYGBiQEMABaCAdrnCreoAAAAAElFTkSuQmCC"
         )
         return SimpleUploadedFile("work.png", png, content_type="image/png")
+
+    def make_video(self, name="clip.mp4", content_type="video/mp4"):
+        if name.endswith(".webm"):
+            payload = b"\x1a\x45\xdf\xa3" + b"\x00" * 64
+        else:
+            payload = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom" + b"\x00" * 64
+        return SimpleUploadedFile(name, payload, content_type=content_type)
 
     def test_cosmetologist_uploads_and_deletes_work(self):
         self.client.force_authenticate(self.cosmetologist)
@@ -52,6 +59,8 @@ class PortfolioApiTests(APITestCase):
         )
 
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["media_type"], "image")
+        self.assertIsNone(response.data["video"])
         work = PortfolioWork.objects.get(pk=response.data["id"])
         self.assertTrue(work.image.storage.exists(work.image.name))
         image_name = work.image.name
@@ -125,3 +134,119 @@ class PortfolioApiTests(APITestCase):
         )
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertFalse(PortfolioWork.objects.exists())
+
+        corrupt = self.client.post(
+            self.list_url,
+            {
+                "image": SimpleUploadedFile("work.png", b"broken bytes", content_type="image/png"),
+                "title": "Corrupt image",
+            },
+            format="multipart",
+        )
+        self.assertEqual(corrupt.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("image", corrupt.data)
+        self.assertFalse(PortfolioWork.objects.exists())
+
+    def test_cosmetologist_uploads_video_work_and_delete_removes_file(self):
+        self.client.force_authenticate(self.cosmetologist)
+        response = self.client.post(
+            self.list_url,
+            {"video": self.make_video(), "title": "Video work", "caption": "Clip"},
+            format="multipart",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertEqual(response.data["media_type"], "video")
+        self.assertIsNone(response.data["image"])
+        self.assertTrue(response.data["video"])
+        work = PortfolioWork.objects.get(pk=response.data["id"])
+        self.assertEqual(work.media_type, "video")
+        self.assertTrue(work.video.storage.exists(work.video.name))
+        video_name = work.video.name
+
+        webm = self.client.post(
+            self.list_url,
+            {"video": self.make_video("clip.webm", "video/webm"), "title": "WebM work"},
+            format="multipart",
+        )
+        self.assertEqual(webm.status_code, status.HTTP_201_CREATED, webm.data)
+        self.assertEqual(webm.data["media_type"], "video")
+
+        listed = self.client.get(self.list_url)
+        self.assertEqual(listed.status_code, status.HTTP_200_OK)
+        self.assertEqual(listed.data[0]["media_type"], "video")
+        self.assertEqual(listed.data[0]["title"], "WebM work")
+        self.assertEqual(listed.data[1]["video"], response.data["video"])
+
+        delete_response = self.client.delete(f"{self.list_url}{work.pk}/")
+        self.assertEqual(delete_response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(work.video.storage.exists(video_name))
+
+    def test_video_upload_validation_and_media_choice(self):
+        self.client.force_authenticate(self.cosmetologist)
+        cases = [
+            {
+                "video": SimpleUploadedFile("clip.avi", b"RIFF....AVI ", content_type="video/x-msvideo"),
+                "title": "Avi video",
+            },
+            {
+                "video": SimpleUploadedFile("clip.mp4", b"not a real video", content_type="video/mp4"),
+                "title": "Broken video",
+            },
+            {"image": self.make_upload(), "video": self.make_video(), "title": "Both media"},
+            {"title": "No media"},
+        ]
+        for payload in cases:
+            response = self.client.post(self.list_url, payload, format="multipart")
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST, payload)
+        self.assertFalse(PortfolioWork.objects.exists())
+
+    def test_view_counter_returns_fresh_atomic_count(self):
+        work = PortfolioWork.objects.create(
+            image=self.make_upload(), title="Counted work", views_count=5
+        )
+        self.client.force_authenticate(self.client_user)
+        detail_url = f"{self.list_url}{work.pk}/"
+        first = self.client.post(f"{detail_url}view/")
+        second = self.client.post(f"{detail_url}view/")
+        self.assertEqual(first.status_code, status.HTTP_200_OK)
+        self.assertEqual(second.status_code, status.HTTP_200_OK)
+        self.assertEqual(first.data["views_count"], 6)
+        self.assertEqual(second.data["views_count"], 7)
+        work.refresh_from_db()
+        self.assertEqual(work.views_count, 7)
+        listed = self.client.get(self.list_url)
+        self.assertEqual(listed.data[0]["views_count"], 7)
+
+    def test_anonymous_visitor_can_browse_portfolio_but_not_modify_it(self):
+        work = PortfolioWork.objects.create(image=self.make_upload(), title="Public work")
+        anonymous = self.client_class()
+        listed = anonymous.get(self.list_url)
+        self.assertEqual(listed.status_code, status.HTTP_200_OK)
+        self.assertEqual([item["title"] for item in listed.data], ["Public work"])
+        self.assertFalse(listed.data[0]["is_liked"])
+
+        detail_url = f"{self.list_url}{work.pk}/"
+        detail = anonymous.get(detail_url)
+        self.assertEqual(detail.status_code, status.HTTP_200_OK)
+        self.assertNotIn("liked_by", detail.data)
+
+        for method, url, data in (
+            ("post", self.list_url, {"image": self.make_upload(), "title": "Denied"}),
+            ("delete", detail_url, None),
+            ("post", f"{detail_url}like/", None),
+            ("post", f"{detail_url}view/", None),
+        ):
+            if method == "post" and data is None:
+                response = getattr(anonymous, method)(url)
+            elif data is None:
+                response = getattr(anonymous, method)(url)
+            else:
+                response = getattr(anonymous, method)(url, data, format="multipart")
+            self.assertIn(
+                response.status_code,
+                (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
+                (method, url, response.status_code),
+            )
+        self.assertTrue(PortfolioWork.objects.filter(pk=work.pk).exists())
+        work.refresh_from_db()
+        self.assertEqual(work.views_count, 0)
