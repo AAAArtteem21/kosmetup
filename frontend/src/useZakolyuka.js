@@ -1,6 +1,7 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { apiRequest, clearTokens, hasSession, signIn, signUp } from './api'
+import { apiRequest, clearTokens, hasSession, logout as revokeSession, signIn, signUp } from './api'
 import { aftercareTemplates, studioPhotos } from './data'
+import { PRICE_NOTE_FALLBACK, formatBookingPrice, formatPriceRange, formatServicePrice } from './pricing'
 
 const imageSet = [studioPhotos.facial, studioPhotos.peel, studioPhotos.care, studioPhotos.massage]
 const statusLabels = {
@@ -35,6 +36,30 @@ function formatNotificationDate(value) {
 
 function resultList(value) {
   return Array.isArray(value) ? value : (value?.results || [])
+}
+
+export { PRICE_NOTE_FALLBACK, formatBookingPrice, formatPriceRange, formatServicePrice }
+
+export function mapService(item, index) {
+  const priceMin = Number(item.price_min ?? item.price ?? 0)
+  const priceMax = Number(item.price_max ?? item.price_min ?? item.price ?? 0)
+  return {
+    id: item.id,
+    title: item.name,
+    description: item.description,
+    contraindications: item.contraindications || '',
+    duration: `${item.duration_minutes} мин`,
+    durationMinutes: item.duration_minutes,
+    price: priceMin,
+    priceMin,
+    priceMax,
+    priceUnit: item.price_unit || 'за процедуру',
+    priceNote: item.price_note || PRICE_NOTE_FALLBACK,
+    materialCost: Number(item.material_cost || 0),
+    isActive: item.is_active,
+    hasImage: Boolean(item.image),
+    image: item.image || imageSet[index % imageSet.length],
+  }
 }
 
 export function filterStaffBookings(bookings, search, status) {
@@ -84,6 +109,7 @@ export function useZakolyuka() {
   const statistics = ref({})
   const monthlyStatistics = ref({})
   const revenue = ref({})
+  const profitSummary = ref({})
   const overviewRevenue = ref({})
   const popularServiceStats = ref([])
   const statsPeriod = ref('month')
@@ -94,11 +120,14 @@ export function useZakolyuka() {
   const expenseForm = ref({ date: localDate(), amount: '', category: 'materials', description: '' })
   const staffBookingSearch = ref('')
   const staffBookingStatus = ref('all')
+  const clientPreview = ref(false)
   const clientSearch = ref('')
   const selectedClient = ref(null)
   const bookingBusy = ref(false)
   const waitlistJoined = ref(false)
   const visitNotesBusy = ref(false)
+  const financialsBusy = ref(false)
+  const financialForm = ref({ amount_received: '', amount_spent: '' })
   const selectedAftercareTemplate = ref('')
   const availableSlots = ref([])
   const selectedDate = ref(localDate(new Date(Date.now() + 86400000)))
@@ -117,8 +146,36 @@ export function useZakolyuka() {
   const loading = ref(false)
   const availabilityLoading = ref(false)
   const serviceEditorOpen = ref(false)
-  const profileForm = ref({ email: '', first_name: '', last_name: '', care_notes: '' })
-  const serviceForm = ref({ id: '', name: '', description: '', contraindications: '', cost: '', duration_minutes: 60, image: '' })
+  const profileForm = ref({ email: '', first_name: '', last_name: '', care_notes: '', telegram_chat_id: '' })
+  const consentAccepted = ref(false)
+  const privacyPolicyOpen = ref(false)
+  const forgotPasswordMode = ref(false)
+  const resetEmail = ref('')
+  const resetBusy = ref(false)
+  const resetMessage = ref('')
+  const resetError = ref('')
+  const routeParams = new URLSearchParams(window.location.search)
+  const resetConfirmMode = ref(window.location.pathname.replace(/\/+$/, '') === '/reset-password')
+  const resetUid = ref(routeParams.get('uid') || '')
+  const resetToken = ref(routeParams.get('token') || '')
+  const newPassword = ref('')
+  const newPasswordConfirm = ref('')
+  const resetConfirmBusy = ref(false)
+  const resetConfirmError = ref('')
+  const resetConfirmDone = ref(false)
+  const passwordForm = ref({ old_password: '', new_password: '', confirm_password: '' })
+  const passwordBusy = ref(false)
+  const passwordError = ref('')
+  const passwordSuccess = ref('')
+  const studioInfo = ref({
+    name: 'Zakolyuka', address: '', phone: '', email: '', instagram: '', telegram: '',
+    working_hours: '', map_url: '', telegram_bot_username: '',
+  })
+  const landingServices = ref([])
+  const landingPortfolio = ref([])
+  const redeemCode = ref('')
+  const redeemBusy = ref(false)
+  const serviceForm = ref({ id: '', name: '', description: '', contraindications: '', price_min: '', price_max: '', price_unit: 'за процедуру', material_cost: 0, duration_minutes: 60, image: '' })
   const serviceFile = ref(null)
   const serviceImagePreview = ref('')
   const scheduleForm = ref({ id: '', weekday: 0, start_time: '09:00', end_time: '17:00', is_active: true })
@@ -171,6 +228,9 @@ export function useZakolyuka() {
   const bookingsRescheduleCount = computed(() => activeBookings.value.filter((booking) => booking.reschedule_requested).length)
   const clientBookings = computed(() => mappedBookings.value
     .sort((a, b) => `${b.date} ${b.start_time}`.localeCompare(`${a.date} ${a.start_time}`)))
+  const completedStaffBookings = computed(() => mappedBookings.value
+    .filter((booking) => booking.status === 'completed')
+    .sort((a, b) => `${b.completed_on || b.date} ${b.start_time}`.localeCompare(`${a.completed_on || a.date} ${a.start_time}`)))
   const historyBookings = computed(() => mappedBookings.value
     .filter((booking) => !['pending', 'confirmed'].includes(booking.status) || booking.date < todayDate)
     .sort((a, b) => `${b.date} ${b.start_time}`.localeCompare(`${a.date} ${a.start_time}`)))
@@ -206,6 +266,20 @@ export function useZakolyuka() {
     return clients.value.filter((client) => [client.name, client.email, client.contact, client.careNotes].join(' ').toLocaleLowerCase('ru-RU').includes(query))
   })
 
+  const bookingProfitPreview = computed(() => {
+    const booking = bookingDetail.value
+    if (!booking) return 0
+    const receivedValue = financialForm.value.amount_received
+    const spentValue = financialForm.value.amount_spent
+    const received = receivedValue !== '' && receivedValue !== null && receivedValue !== undefined
+      ? Number(receivedValue)
+      : Number(booking.amount_received ?? booking.total_price ?? 0)
+    const spent = spentValue !== '' && spentValue !== null && spentValue !== undefined
+      ? Number(spentValue)
+      : Number(booking.amount_spent ?? booking.material_cost ?? 0)
+    return (Number.isFinite(received) ? received : 0) - (Number.isFinite(spent) ? spent : 0)
+  })
+
   function analyticsRange() {
     const end = new Date()
     const start = new Date(end)
@@ -220,15 +294,17 @@ export function useZakolyuka() {
     if (!isStaff || !user.value) return
     const { from, to } = analyticsRange()
     const params = `date_from=${from}&date_to=${to}`
-    const [statsData, revenueData, popularData, chartData, expenseData] = await Promise.all([
+    const [statsData, revenueData, profitData, popularData, chartData, expenseData] = await Promise.all([
       apiRequest(`/bookings/bookings/statistics/?${params}`),
       apiRequest(`/bookings/bookings/revenue/?${params}`),
+      apiRequest(`/bookings/bookings/profit/?${params}`),
       apiRequest(`/bookings/bookings/popular_services/?${params}`),
       apiRequest(`/bookings/bookings/revenue_chart/?${params}`),
       apiRequest(`/bookings/expenses/?${params}`),
     ])
     monthlyStatistics.value = statsData
     revenue.value = revenueData
+    profitSummary.value = profitData
     popularServiceStats.value = resultList(popularData)
     revenueChart.value = chartData
     expenses.value = resultList(expenseData)
@@ -274,23 +350,11 @@ export function useZakolyuka() {
         apiRequest('/services/services/'),
         apiRequest('/bookings/bookings/'),
       ])
-      services.value = resultList(serviceData).map((item, index) => ({
-        id: item.id,
-        title: item.name,
-        description: item.description,
-        contraindications: item.contraindications || '',
-        duration: `${item.duration_minutes} мин`,
-        durationMinutes: item.duration_minutes,
-        price: Number(item.cost),
-        materialCost: Number(item.material_cost || 0),
-        isActive: item.is_active,
-        hasImage: Boolean(item.image),
-        image: item.image || imageSet[index % imageSet.length],
-      }))
+      services.value = resultList(serviceData).map(mapService)
       bookings.value = resultList(bookingData)
       if (!selectedServiceId.value && services.value.length) selectedServiceId.value = services.value[0].id
       if (!profileForm.value.email && user.value) {
-        profileForm.value = { email: user.value.email || '', first_name: user.value.first_name || '', last_name: user.value.last_name || '', care_notes: user.value.care_notes || '' }
+        profileForm.value = { email: user.value.email || '', first_name: user.value.first_name || '', last_name: user.value.last_name || '', care_notes: user.value.care_notes || '', telegram_chat_id: user.value.telegram_chat_id || '' }
       }
 
       if (isStaff) {
@@ -350,9 +414,31 @@ export function useZakolyuka() {
     }
   }
 
+  async function loadPublicLanding() {
+    const [studioResult, serviceResult, portfolioResult] = await Promise.allSettled([
+      apiRequest('/studio/'),
+      apiRequest('/services/services/'),
+      apiRequest('/portfolio/works/'),
+    ])
+    if (studioResult.status === 'fulfilled' && studioResult.value) {
+      studioInfo.value = { ...studioInfo.value, ...studioResult.value }
+    }
+    if (serviceResult.status === 'fulfilled') {
+      landingServices.value = resultList(serviceResult.value).map(mapService)
+    }
+    if (portfolioResult.status === 'fulfilled') {
+      landingPortfolio.value = resultList(portfolioResult.value)
+    }
+  }
+
   async function submitAuth() {
     authBusy.value = true
     authError.value = ''
+    if (registerMode.value && !consentAccepted.value) {
+      authError.value = 'Подтвердите согласие на обработку персональных данных.'
+      authBusy.value = false
+      return
+    }
     try {
       if (registerMode.value) {
         user.value = await signUp({
@@ -361,11 +447,13 @@ export function useZakolyuka() {
           password: password.value,
           first_name: firstName.value,
           last_name: lastName.value,
+          consent_accepted: consentAccepted.value,
         })
+        showToast('Аккаунт создан. Мы отправили письмо для подтверждения email.')
       } else {
         user.value = await signIn(username.value, password.value)
       }
-      profileForm.value = { email: user.value.email || '', first_name: user.value.first_name || '', last_name: user.value.last_name || '', care_notes: user.value.care_notes || '' }
+      profileForm.value = { email: user.value.email || '', first_name: user.value.first_name || '', last_name: user.value.last_name || '', care_notes: user.value.care_notes || '', telegram_chat_id: user.value.telegram_chat_id || '' }
       if (routeForRole(user.value.role)) await loadDashboard()
     } catch (error) {
       authError.value = error.message || 'Не удалось войти. Проверьте логин и пароль.'
@@ -374,14 +462,98 @@ export function useZakolyuka() {
     }
   }
 
+  async function submitForgotPassword() {
+    if (resetBusy.value) return
+    resetBusy.value = true
+    resetMessage.value = ''
+    resetError.value = ''
+    try {
+      const result = await apiRequest('/auth/password/reset/', {
+        method: 'POST',
+        body: JSON.stringify({ email: resetEmail.value.trim() }),
+      }, false)
+      resetMessage.value = result?.detail || 'Если аккаунт с таким email существует, письмо с инструкциями отправлено.'
+    } catch (error) {
+      resetError.value = error.message || 'Не удалось отправить письмо для восстановления пароля.'
+    } finally {
+      resetBusy.value = false
+    }
+  }
+
+  async function submitPasswordResetConfirm() {
+    if (resetConfirmBusy.value) return
+    resetConfirmError.value = ''
+    if (newPassword.value !== newPasswordConfirm.value) {
+      resetConfirmError.value = 'Пароли не совпадают.'
+      return
+    }
+    resetConfirmBusy.value = true
+    try {
+      const result = await apiRequest('/auth/password/reset/confirm/', {
+        method: 'POST',
+        body: JSON.stringify({
+          uid: resetUid.value,
+          token: resetToken.value,
+          new_password: newPassword.value,
+        }),
+      }, false)
+      resetConfirmDone.value = true
+      newPassword.value = ''
+      newPasswordConfirm.value = ''
+      showToast(result?.detail || 'Пароль обновлён.')
+    } catch (error) {
+      resetConfirmError.value = error.message || 'Ссылка восстановления недействительна или истекла.'
+    } finally {
+      resetConfirmBusy.value = false
+    }
+  }
+
+  async function submitPasswordChange() {
+    if (passwordBusy.value) return
+    passwordError.value = ''
+    passwordSuccess.value = ''
+    if (passwordForm.value.new_password !== passwordForm.value.confirm_password) {
+      passwordError.value = 'Новые пароли не совпадают.'
+      return
+    }
+    passwordBusy.value = true
+    try {
+      const result = await apiRequest('/auth/password/change/', {
+        method: 'POST',
+        body: JSON.stringify({
+          old_password: passwordForm.value.old_password,
+          new_password: passwordForm.value.new_password,
+        }),
+      })
+      passwordForm.value = { old_password: '', new_password: '', confirm_password: '' }
+      passwordSuccess.value = result?.detail || 'Пароль изменён.'
+      showToast(passwordSuccess.value)
+    } catch (error) {
+      passwordError.value = error.message || 'Не удалось изменить пароль.'
+    } finally {
+      passwordBusy.value = false
+    }
+  }
+
+  async function resendVerificationEmail() {
+    try {
+      const result = await apiRequest('/auth/resend-verification/', { method: 'POST' })
+      showToast(result?.detail || 'Письмо для подтверждения отправлено.')
+    } catch (error) {
+      showToast(error.message || 'Не удалось отправить письмо.')
+    }
+  }
+
   async function logout() {
-    clearTokens()
+    await revokeSession()
     user.value = null
     services.value = []
     bookings.value = []
     notifications.value = []
     certificateOrders.value = []
-    profileForm.value = { email: '', first_name: '', last_name: '', care_notes: '' }
+    portfolioWorks.value = []
+    profileForm.value = { email: '', first_name: '', last_name: '', care_notes: '', telegram_chat_id: '' }
+    clientPreview.value = false
     if (isStaff) window.location.assign('/')
   }
 
@@ -441,7 +613,7 @@ export function useZakolyuka() {
     try {
       await apiRequest(`/bookings/bookings/${id}/complete/`, { method: 'POST' })
       await loadDashboard()
-      showToast('Визит отмечен завершённым')
+      showToast('Визит завершён. Внесите полученную сумму и расходы в разделе «Записи».')
     } catch (error) {
       showToast(error.message || 'Не удалось обновить статус')
     }
@@ -647,21 +819,40 @@ export function useZakolyuka() {
   }
 
   async function markRead() {
-    await Promise.all(notifications.value.filter((item) => !item.is_read).map((item) => markNotificationRead(item.id)))
-    showToast('Уведомления прочитаны')
+    try {
+      await apiRequest('/notifications/notification/mark_all_read/', { method: 'POST' })
+      for (const item of notifications.value) item.is_read = true
+      showToast('Уведомления прочитаны')
+    } catch (error) {
+      showToast(error.message || 'Не удалось отметить уведомления прочитанными')
+    }
   }
 
   function selectPortfolioFile(event) {
     portfolioFile.value = event.target.files?.[0] || null
   }
 
+  function isPortfolioVideoFile(file) {
+    return file.type.startsWith('video/') || /\.(mp4|webm|mov|m4v)$/i.test(file.name)
+  }
+
   async function uploadPortfolioWork() {
     if (!portfolioForm.value.title.trim() || !portfolioFile.value) {
-      showToast("\u0414\u043e\u0431\u0430\u0432\u044c\u0442\u0435 \u0444\u043e\u0442\u043e \u0438 \u043d\u0430\u0437\u0432\u0430\u043d\u0438\u0435 \u0440\u0430\u0431\u043e\u0442\u044b")
+      showToast("Добавьте фото или видео и название работы")
+      return
+    }
+    const file = portfolioFile.value
+    const isVideo = isPortfolioVideoFile(file)
+    if (isVideo && file.size > 100 * 1024 * 1024) {
+      showToast("Видео должно быть меньше 100 МБ")
+      return
+    }
+    if (!isVideo && file.size > 8 * 1024 * 1024) {
+      showToast("Фото должно быть меньше 8 МБ")
       return
     }
     const formData = new FormData()
-    formData.append('image', portfolioFile.value)
+    formData.append(isVideo ? 'video' : 'image', file)
     formData.append('title', portfolioForm.value.title.trim())
     formData.append('caption', portfolioForm.value.caption.trim())
     portfolioBusy.value = true
@@ -670,9 +861,9 @@ export function useZakolyuka() {
       portfolioForm.value = { title: '', caption: '' }
       portfolioFile.value = null
       await loadDashboard()
-      showToast("\u0420\u0430\u0431\u043e\u0442\u0430 \u043e\u043f\u0443\u0431\u043b\u0438\u043a\u043e\u0432\u0430\u043d\u0430")
+      showToast(isVideo ? 'Видео опубликовано' : 'Работа опубликована')
     } catch (error) {
-      showToast(error.message || "\u041d\u0435 \u0443\u0434\u0430\u043b\u043e\u0441\u044c \u0437\u0430\u0433\u0440\u0443\u0437\u0438\u0442\u044c \u0444\u043e\u0442\u043e")
+      showToast(error.message || 'Не удалось загрузить работу')
     } finally { portfolioBusy.value = false }
   }
 
@@ -693,19 +884,44 @@ export function useZakolyuka() {
     } catch (error) { showToast(error.message) }
   }
 
+  const portfolioViewsInFlight = new Set()
+
+  function syncPortfolioViews(workId, viewsCount) {
+    const update = (item) => {
+      if (item && item.id === workId) item.views_count = viewsCount
+    }
+    update(portfolioPreview.value)
+    portfolioWorks.value.forEach(update)
+    landingPortfolio.value.forEach(update)
+  }
+
   async function openPortfolioWork(work) {
     portfolioPreview.value = work
+    if (portfolioViewsInFlight.has(work.id)) return
+    portfolioViewsInFlight.add(work.id)
     try {
       const result = await apiRequest(`/portfolio/works/${work.id}/view/`, { method: 'POST' })
-      work.views_count = result.views_count
-    } catch (error) { /* Keep the gallery preview available if view tracking fails. */ }
+      syncPortfolioViews(work.id, result.views_count)
+    } catch (error) {
+      /* Keep the gallery preview available if view tracking fails. */
+    } finally {
+      portfolioViewsInFlight.delete(work.id)
+    }
   }
 
   async function saveProfile() {
     try {
+      const previousEmail = user.value?.email
       const updated = await apiRequest('/auth/me/', { method: 'PATCH', body: JSON.stringify(profileForm.value) })
-      user.value = { ...user.value, ...updated }
-      showToast('Профиль сохранён')
+      const emailChanged = previousEmail && updated.email && updated.email.toLowerCase() !== previousEmail.toLowerCase()
+      user.value = {
+        ...user.value,
+        ...updated,
+        email_verified: emailChanged ? false : user.value?.email_verified,
+      }
+      showToast(emailChanged
+        ? 'Профиль сохранён. Подтвердите новый email по ссылке из письма.'
+        : 'Профиль сохранён')
     } catch (error) {
       showToast(error.message || 'Не удалось сохранить профиль')
     }
@@ -713,9 +929,99 @@ export function useZakolyuka() {
 
   function openBookingDetails(booking) {
     const service = services.value.find((item) => item.id === booking.service)
-    bookingDetail.value = { ...booking, serviceDescription: service?.description || '', serviceContraindications: service?.contraindications || '' }
+    bookingDetail.value = {
+      ...booking,
+      serviceDescription: service?.description || '',
+      serviceContraindications: service?.contraindications || '',
+      servicePriceUnit: booking.price_unit || service?.priceUnit || 'за процедуру',
+      servicePriceNote: service?.priceNote || PRICE_NOTE_FALLBACK,
+    }
     rescheduleForm.value = { date: booking.date, start_time: booking.start_time?.slice(0, 5) || '' }
+    financialForm.value = {
+      amount_received: booking.amount_received ?? '',
+      amount_spent: booking.amount_spent ?? '',
+    }
     selectedAftercareTemplate.value = ''
+    redeemCode.value = ''
+  }
+
+  async function saveBookingFinancials() {
+    if (!bookingDetail.value || financialsBusy.value) return
+    const payload = {}
+    if (financialForm.value.amount_received !== '' && financialForm.value.amount_received !== null) {
+      payload.amount_received = Number(financialForm.value.amount_received)
+    }
+    if (financialForm.value.amount_spent !== '' && financialForm.value.amount_spent !== null) {
+      payload.amount_spent = Number(financialForm.value.amount_spent)
+    }
+    if (!Object.keys(payload).length) {
+      showToast('Укажите полученную сумму или расходы по визиту')
+      return
+    }
+    if (Object.values(payload).some((value) => !Number.isFinite(value) || value < 0)) {
+      showToast('Суммы не могут быть отрицательными')
+      return
+    }
+    financialsBusy.value = true
+    try {
+      const updated = await apiRequest(`/bookings/bookings/${bookingDetail.value.id}/financials/`, {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      })
+      bookingDetail.value = { ...bookingDetail.value, ...updated }
+      financialForm.value = {
+        amount_received: updated.amount_received ?? '',
+        amount_spent: updated.amount_spent ?? '',
+      }
+      await loadDashboard()
+      showToast(`Финансы визита сохранены. Прибыль: ${Number(updated.profit || 0).toLocaleString('ru-RU')} ₴`)
+    } catch (error) {
+      showToast(error.message || 'Не удалось сохранить финансы визита')
+    } finally {
+      financialsBusy.value = false
+    }
+  }
+
+  async function enterClientPreview() {
+    if (!isStaff || user.value?.role !== 'cosmetologist') return
+    clientPreview.value = true
+    clientActive.value = 'Главная'
+    await nextTick()
+    document.querySelector('.client-board .board-content')?.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  async function exitClientPreview() {
+    clientPreview.value = false
+    await nextTick()
+    document.querySelector('.staff-board .board-content')?.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  async function redeemCertificate() {
+    if (!bookingDetail.value || redeemBusy.value) return
+    if (!redeemCode.value.trim()) {
+      showToast('Введите код сертификата')
+      return
+    }
+    redeemBusy.value = true
+    try {
+      const result = await apiRequest('/gift-certificates/certificates/redeem/', {
+        method: 'POST',
+        body: JSON.stringify({ code: redeemCode.value.trim().toUpperCase(), booking: bookingDetail.value.id }),
+      })
+      bookingDetail.value = {
+        ...bookingDetail.value,
+        certificate: result.certificate?.id || result.certificate,
+        certificate_amount: result.booking?.certificate_amount,
+        amount_due: result.booking?.amount_due,
+      }
+      redeemCode.value = ''
+      await loadDashboard()
+      showToast(`Сертификат применён: ${Number(result.booking?.certificate_amount || 0).toLocaleString('ru-RU')} ₴`)
+    } catch (error) {
+      showToast(error.message || 'Не удалось применить сертификат')
+    } finally {
+      redeemBusy.value = false
+    }
   }
 
   function contactUrl(booking) {
@@ -789,8 +1095,19 @@ export function useZakolyuka() {
   function editService(service = null) {
     resetServiceImage()
     serviceForm.value = service
-      ? { id: service.id, name: service.title, description: service.description || '', contraindications: service.contraindications || '', cost: service.price, material_cost: service.materialCost, duration_minutes: service.durationMinutes, image: service.hasImage ? service.image : '' }
-      : { id: '', name: '', description: '', contraindications: '', cost: '', material_cost: 0, duration_minutes: 60, image: '' }
+      ? {
+          id: service.id, name: service.title, description: service.description || '',
+          contraindications: service.contraindications || '',
+          price_min: service.priceMin, price_max: service.priceMax,
+          price_unit: service.priceUnit || 'за процедуру',
+          material_cost: service.materialCost, duration_minutes: service.durationMinutes,
+          image: service.hasImage ? service.image : '',
+        }
+      : {
+          id: '', name: '', description: '', contraindications: '',
+          price_min: '', price_max: '', price_unit: 'за процедуру',
+          material_cost: 0, duration_minutes: 60, image: '',
+        }
     serviceImagePreview.value = serviceForm.value.image
     serviceEditorOpen.value = true
   }
@@ -801,7 +1118,9 @@ export function useZakolyuka() {
       name: serviceForm.value.name,
       description: serviceForm.value.description,
       contraindications: serviceForm.value.contraindications,
-      cost: serviceForm.value.cost,
+      price_min: serviceForm.value.price_min,
+      price_max: serviceForm.value.price_max,
+      price_unit: serviceForm.value.price_unit,
       material_cost: serviceForm.value.material_cost,
       duration_minutes: serviceForm.value.duration_minutes,
     })) {
@@ -916,7 +1235,24 @@ export function useZakolyuka() {
   watch(statsPeriod, () => { loadAnalytics().catch((error) => showToast(error.message || 'Не удалось обновить статистику')) })
 
   onMounted(async () => {
-    if (hasSession()) {
+    const verifyToken = new URLSearchParams(window.location.search).get('verify_email')
+    if (verifyToken) {
+      try {
+        const result = await apiRequest('/auth/verify-email/', {
+          method: 'POST',
+          body: JSON.stringify({ token: verifyToken }),
+        }, false)
+        showToast(result?.detail || 'Электронная почта подтверждена.')
+      } catch (error) {
+        showToast(error.message || 'Ссылка подтверждения недействительна или истекла.')
+      }
+      const url = new URL(window.location.href)
+      url.searchParams.delete('verify_email')
+      window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`)
+    }
+    if (resetConfirmMode.value) {
+      clearTokens()
+    } else if (hasSession()) {
       try {
         user.value = await apiRequest('/auth/me/')
         if (routeForRole(user.value.role)) await loadDashboard()
@@ -925,11 +1261,14 @@ export function useZakolyuka() {
       }
     }
     authReady.value = true
+    loadPublicLanding()
   })
 
   return {
     isStaff, todayDate, authReady, user, authError, authBusy, registerMode, username, email, password,
     goToStaffSection, goToClientSection,
+    clientPreview, enterClientPreview, exitClientPreview,
+    profitSummary, financialForm, financialsBusy, saveBookingFinancials, bookingProfitPreview, completedStaffBookings,
     firstName, lastName, staffActive, clientActive, services, notifications, statistics, monthlyStatistics, revenue, overviewRevenue,
     statsPeriod, revenueChart, loadAnalytics, clientSearch, filteredClients, selectedClient, bookingBusy,
     staffBookingSearch, staffBookingStatus, filteredStaffBookings,
@@ -948,5 +1287,10 @@ export function useZakolyuka() {
     portfolioWorks, portfolioForm, portfolioFile, portfolioPreview, portfolioBusy, selectPortfolioFile, uploadPortfolioWork, deletePortfolioWork, togglePortfolioLike, openPortfolioWork,
     saveProfile, editService, saveService, closeServiceEditor, selectServiceFile, archiveService, editSchedule, saveSchedule, toggleSchedule, removeSchedule,
     saveException, deleteException, showToast, openBooking, goToRole,
+    consentAccepted, privacyPolicyOpen, forgotPasswordMode, resetEmail, resetBusy, resetMessage, resetError,
+    resetConfirmMode, resetUid, resetToken, newPassword, newPasswordConfirm, resetConfirmBusy,
+    resetConfirmError, resetConfirmDone, submitForgotPassword, submitPasswordResetConfirm,
+    passwordForm, passwordBusy, passwordError, passwordSuccess, submitPasswordChange, resendVerificationEmail,
+    studioInfo, landingServices, landingPortfolio, loadPublicLanding, redeemCode, redeemBusy, redeemCertificate,
   }
 }

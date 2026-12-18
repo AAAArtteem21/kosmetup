@@ -85,3 +85,23 @@ export async function signUp(payload) {
 export function hasSession() {
   return Boolean(localStorage.getItem(ACCESS_KEY) || localStorage.getItem(REFRESH_KEY))
 }
+
+export async function logout() {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const refresh = localStorage.getItem(REFRESH_KEY)
+    if (!refresh) break
+    try {
+      await apiRequest('/auth/logout/', {
+        method: 'POST',
+        body: JSON.stringify({ refresh }),
+      })
+      break
+    } catch {
+      // If the access token was stale, apiRequest may have rotated the refresh
+      // token before retrying. Revoke that rotated token as well.
+      const rotated = localStorage.getItem(REFRESH_KEY)
+      if (!rotated || rotated === refresh) break
+    }
+  }
+  clearTokens()
+}
