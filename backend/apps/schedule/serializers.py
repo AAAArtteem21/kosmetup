@@ -109,7 +109,7 @@ class ScheduleExceptionSerializer(serializers.ModelSerializer):
 
         if is_day_off and (start_time is not None or end_time is not None):
             raise serializers.ValidationError(
-                "A day off cannot have working hours.s"
+                "A day off cannot have working hours."
             )
 
         if not is_day_off and (start_time is None or end_time is None):
