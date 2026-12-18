@@ -72,6 +72,7 @@ INSTALLED_APPS = [
     "corsheaders",
     "rest_framework",
     "rest_framework_simplejwt",
+    "rest_framework_simplejwt.token_blacklist",
     "drf_spectacular",
     "apps.users",
     "apps.services",
@@ -105,6 +106,15 @@ REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": (
         "rest_framework.permissions.IsAuthenticated",
     ),
+    "DEFAULT_THROTTLE_CLASSES": (
+        "rest_framework.throttling.AnonRateThrottle",
+        "rest_framework.throttling.UserRateThrottle",
+    ),
+    "DEFAULT_THROTTLE_RATES": {
+        "anon": env("THROTTLE_ANON", default="120/min"),
+        "user": env("THROTTLE_USER", default="1000/min"),
+        "auth": env("THROTTLE_AUTH", default="20/min"),
+    },
 }
 
 SPECTACULAR_SETTINGS = {
@@ -117,6 +127,28 @@ SPECTACULAR_SETTINGS = {
 SIMPLE_JWT = {
     "ACCESS_TOKEN_LIFETIME": timedelta(minutes=15),
     "REFRESH_TOKEN_LIFETIME": timedelta(days=30),
+    "ROTATE_REFRESH_TOKENS": True,
+    "BLACKLIST_AFTER_ROTATION": True,
+    "UPDATE_LAST_LOGIN": True,
+}
+
+FRONTEND_URL = env("FRONTEND_URL", default="http://localhost:5173").rstrip("/")
+TELEGRAM_BOT_TOKEN = env("TELEGRAM_BOT_TOKEN", default="")
+TELEGRAM_BOT_USERNAME = env("TELEGRAM_BOT_USERNAME", default="")
+EMAIL_VERIFICATION_MAX_AGE = env.int("EMAIL_VERIFICATION_MAX_AGE", default=3 * 24 * 3600)
+PASSWORD_RESET_TIMEOUT = env.int("PASSWORD_RESET_TIMEOUT", default=3600)
+CANCELLATION_HOURS_BEFORE = env.int("CANCELLATION_HOURS_BEFORE", default=3)
+GIFT_CERTIFICATE_VALID_DAYS = env.int("GIFT_CERTIFICATE_VALID_DAYS", default=365)
+
+STUDIO_INFO = {
+    "name": env("STUDIO_NAME", default="") or "Zakolyuka",
+    "address": env("STUDIO_ADDRESS", default="") or "г. Киев, ул. Примерная, 1",
+    "phone": env("STUDIO_PHONE", default="") or "+380 44 000 00 00",
+    "email": env("STUDIO_EMAIL", default="") or env("DEFAULT_FROM_EMAIL", default="hello@zakolyuka.com"),
+    "instagram": env("STUDIO_INSTAGRAM", default="") or "https://instagram.com/zakolyuka",
+    "telegram": env("STUDIO_TELEGRAM", default="") or "https://t.me/zakolyuka",
+    "working_hours": env("STUDIO_WORKING_HOURS", default="") or "Пн–Сб 09:00–20:00, Вс — по записи",
+    "map_url": env("STUDIO_MAP_URL", default=""),
 }
 
 TEMPLATES = [
@@ -182,14 +214,32 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 MEDIA_URL = "/media/"
 MEDIA_ROOT = Path(env("MEDIA_ROOT", default=str(BASE_DIR / "media")))
 SERVE_MEDIA_FILES = env.bool("SERVE_MEDIA_FILES", default=DEBUG)
-STORAGES = {
-    "default": {
-        "BACKEND": "django.core.files.storage.FileSystemStorage",
-    },
-    "staticfiles": {
-        "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",
-    },
-}
+if env("AWS_STORAGE_BUCKET_NAME", default=""):
+    STORAGES = {
+        "default": {
+            "BACKEND": "storages.backends.s3.S3Storage",
+            "OPTIONS": {
+                "bucket_name": env("AWS_STORAGE_BUCKET_NAME"),
+                "region_name": env("AWS_S3_REGION_NAME", default=""),
+                "endpoint_url": env("AWS_S3_ENDPOINT_URL", default="") or None,
+                "default_acl": env("AWS_DEFAULT_ACL", default="public-read"),
+                "querystring_auth": env.bool("AWS_QUERYSTRING_AUTH", default=False),
+                "file_overwrite": False,
+            },
+        },
+        "staticfiles": {
+            "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",
+        },
+    }
+else:
+    STORAGES = {
+        "default": {
+            "BACKEND": "django.core.files.storage.FileSystemStorage",
+        },
+        "staticfiles": {
+            "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",
+        },
+    }
 
 EMAIL_BACKEND = env(
     "EMAIL_BACKEND",
@@ -225,5 +275,26 @@ CELERY_BEAT_SCHEDULE = {
     "create-booking-reminders-every-5-minutes": {
         "task": "apps.notifications.tasks.create_booking_reminders",
         "schedule": 300.0,
+    },
+}
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {
+        "verbose": {
+            "format": "{asctime} {levelname} {name} {message}",
+            "style": "{",
+        },
+    },
+    "handlers": {
+        "console": {
+            "class": "logging.StreamHandler",
+            "formatter": "verbose",
+        },
+    },
+    "root": {
+        "handlers": ["console"],
+        "level": env("LOG_LEVEL", default="INFO"),
     },
 }
