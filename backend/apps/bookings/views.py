@@ -1,19 +1,27 @@
 import csv
 from rest_framework.viewsets import ModelViewSet
-from .serializers import BookingSerializer, ExpenseSerializer, VisitNotesSerializer, WaitlistEntrySerializer
+from .serializers import (
+    BookingFinancialsSerializer,
+    BookingSerializer,
+    ExpenseSerializer,
+    VisitNotesSerializer,
+    WaitlistEntrySerializer,
+)
 from apps.services.permissions import IsCosmetologist, IsClient
 from rest_framework.permissions import IsAuthenticated
 from .models import Booking, Expense, WaitlistEntry
 from rest_framework import serializers, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
+from django.conf import settings
 from django.shortcuts import get_object_or_404
 from apps.notifications.services import create_notification
 from apps.notifications.models import Notification
 from django.db import transaction
-from django.db.models import Sum, Count, Avg, Q
+from django.db.models import DecimalField, Sum, Count, Avg, Q
+from django.db.models.functions import Coalesce
 from decimal import Decimal
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from django.utils import timezone
 from django.http import HttpResponse
 from apps.users.models import Client
@@ -38,6 +46,8 @@ class BookingViewSet(ModelViewSet):
             "resolve_reschedule",
             "visit_notes",
             "send_aftercare",
+            "financials",
+            "profit",
             "export_schedule",
         ]
         client_actions = ["client_confirm", "request_reschedule"]
@@ -58,7 +68,30 @@ class BookingViewSet(ModelViewSet):
             self.request.user.is_authenticated
             and self.request.user.role == "cosmetologist"
         ):
-            return Booking.objects.all()
+            queryset = Booking.objects.select_related("client", "service").all()
+            status_filter = self.request.query_params.get("status")
+            if status_filter:
+                valid_statuses = Booking.Status.values
+                if status_filter not in valid_statuses:
+                    raise serializers.ValidationError({
+                        "status": "Invalid booking status."
+                    })
+                queryset = queryset.filter(status=status_filter)
+            service_filter = self.request.query_params.get("service")
+            if service_filter:
+                queryset = queryset.filter(service_id=service_filter)
+            queryset = self._filter_date_range(queryset)
+            search = (self.request.query_params.get("search") or "").strip()
+            if search:
+                queryset = queryset.filter(
+                    Q(client__username__icontains=search)
+                    | Q(client__email__icontains=search)
+                    | Q(client__first_name__icontains=search)
+                    | Q(client__last_name__icontains=search)
+                    | Q(service__name__icontains=search)
+                    | Q(contact_value__icontains=search)
+                )
+            return queryset
 
         return Booking.objects.filter(client=self.request.user)
 
@@ -187,8 +220,59 @@ class BookingViewSet(ModelViewSet):
             )
 
             transaction.on_commit(
-                lambda: send_notification.delay(str(notification.id))
+                lambda notification_id=notification.id: send_notification.delay(str(notification_id))
             )
+
+            cosmetologist = Client.objects.filter(
+                role=Client.Role.COSMETOLOGIST
+            ).first()
+            if cosmetologist:
+                staff_notification = create_notification(
+                    recipient=cosmetologist,
+                    booking=booking,
+                    notification_type=Notification.NotificationType.NEW_BOOKING_FOR_STAFF,
+                    message=(
+                        f"Новая запись: {booking.client.get_full_name() or booking.client.username} — "
+                        f"«{booking.service.name}» на {booking.date:%d.%m.%Y} в {booking.start_time:%H:%M}. "
+                        f"Контакт: {booking.contact_method} {booking.contact_value}."
+                    ),
+                )
+                transaction.on_commit(
+                    lambda notification_id=staff_notification.id: send_notification.delay(str(notification_id))
+                )
+
+    def _completed_financials(self, completed, expenses):
+        totals = completed.aggregate(
+            total_revenue=Sum(
+                Coalesce("amount_received", "total_price"),
+                output_field=DecimalField(max_digits=16, decimal_places=2),
+            ),
+            average_check=Avg(
+                Coalesce("amount_received", "total_price"),
+                output_field=DecimalField(max_digits=16, decimal_places=2),
+            ),
+            procedure_costs=Sum(
+                Coalesce("amount_spent", "material_cost"),
+                output_field=DecimalField(max_digits=16, decimal_places=2),
+            ),
+        )
+        total_revenue = totals["total_revenue"] or Decimal("0.00")
+        average_check = totals["average_check"] or Decimal("0.00")
+        procedure_costs = totals["procedure_costs"] or Decimal("0.00")
+        total_expenses = (
+            expenses.aggregate(
+                total=Sum("amount", output_field=DecimalField(max_digits=16, decimal_places=2))
+            )["total"]
+            or Decimal("0.00")
+        )
+        return {
+            "total_revenue": total_revenue,
+            "average_check": average_check,
+            "completed_bookings": completed.count(),
+            "total_expenses": total_expenses,
+            "procedure_costs": procedure_costs,
+            "net_profit": total_revenue - procedure_costs - total_expenses,
+        }
 
     @action(detail=True, methods=['post'], permission_classes=[IsCosmetologist])
     def confirm(self, request, pk=None):
@@ -225,6 +309,22 @@ class BookingViewSet(ModelViewSet):
                 raise serializers.ValidationError(
                     "You cannot cancel a booking in status completed or cancelled"
                 )
+            if request.user.role != Client.Role.COSMETOLOGIST:
+                booking_datetime = timezone.make_aware(
+                    datetime.combine(booking.date, booking.start_time)
+                )
+                if booking_datetime <= timezone.now():
+                    raise serializers.ValidationError(
+                        "Нельзя отменить уже начавшийся визит."
+                    )
+                if booking_datetime - timezone.now() < timedelta(
+                    hours=settings.CANCELLATION_HOURS_BEFORE
+                ):
+                    raise serializers.ValidationError(
+                        f"Отменить запись онлайн можно не позднее чем за "
+                        f"{settings.CANCELLATION_HOURS_BEFORE} ч до визита. "
+                        "Свяжитесь с косметологом напрямую."
+                    )
             booking.status = Booking.Status.CANCELLED
             booking.save(update_fields=["status", "updated_at"])
             self._notify_waitlist(booking)
@@ -256,6 +356,29 @@ class BookingViewSet(ModelViewSet):
             booking.save(update_fields=["status", "completed_on", "updated_at"])
 
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+    @action(detail=True, methods=["patch", "post"], permission_classes=[IsCosmetologist])
+    def financials(self, request, pk=None):
+        with transaction.atomic():
+            booking = get_object_or_404(
+                self.get_queryset().select_for_update(), pk=pk
+            )
+            if booking.status != Booking.Status.COMPLETED:
+                raise serializers.ValidationError(
+                    "Финансы визита можно указать только после завершения процедуры."
+                )
+            serializer = BookingFinancialsSerializer(data=request.data)
+            serializer.is_valid(raise_exception=True)
+            for field, value in serializer.validated_data.items():
+                setattr(booking, field, value)
+            booking.save(update_fields=[
+                *serializer.validated_data.keys(),
+                "updated_at",
+            ])
+        return Response(
+            self.get_serializer(booking).data,
+            status=status.HTTP_200_OK,
+        )
 
     @action(detail=True, methods=["post"], permission_classes=[IsClient])
     def client_confirm(self, request, pk=None):
@@ -427,33 +550,22 @@ class BookingViewSet(ModelViewSet):
             Booking.objects.filter(status=Booking.Status.COMPLETED)
         )
         booking = scheduled_bookings | completed
-        total_bookings = booking.count()
-        completed_bookings = completed.count()
-        canceled_bookings = booking.filter(status=Booking.Status.CANCELLED).count()
-        pending_bookings = booking.filter(status=Booking.Status.PENDING).count()
-        confirmed_bookings = booking.filter(status=Booking.Status.CONFIRMED).count()
-        total_revenue = completed.aggregate(
-            total_sum=Sum("total_price")
-        )["total_sum"] or Decimal("0.00")
-        procedure_costs = completed.aggregate(
-            total=Sum("material_cost")
-        )["total"] or Decimal("0.00")
         expenses = self._filter_expense_date_range(Expense.objects.all())
-        total_expenses = expenses.aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
+        financials = self._completed_financials(completed, expenses)
 
         return Response({
-            "total_bookings": total_bookings,
+            "total_bookings": booking.count(),
             "total_clients": booking.values("client_id").distinct().count(),
-            "completed_bookings": completed_bookings,
-            "canceled_bookings": canceled_bookings,
-            "pending_bookings": pending_bookings,
-            "confirmed_bookings": confirmed_bookings,
-            "total_revenue": total_revenue,
-            "total_expenses": total_expenses,
-            "procedure_costs": procedure_costs,
-            "net_profit": total_revenue - total_expenses - procedure_costs,
-            }
-        )
+            "completed_bookings": financials["completed_bookings"],
+            "canceled_bookings": booking.filter(status=Booking.Status.CANCELLED).count(),
+            "pending_bookings": booking.filter(status=Booking.Status.PENDING).count(),
+            "confirmed_bookings": booking.filter(status=Booking.Status.CONFIRMED).count(),
+            "total_revenue": financials["total_revenue"],
+            "average_check": financials["average_check"],
+            "total_expenses": financials["total_expenses"],
+            "procedure_costs": financials["procedure_costs"],
+            "net_profit": financials["net_profit"],
+        })
 
     @action(detail=False, methods=["get"], permission_classes=[IsCosmetologist])
     def popular_services(self, request):
@@ -469,32 +581,22 @@ class BookingViewSet(ModelViewSet):
 
     @action(detail=False, methods=["get"], permission_classes=[IsCosmetologist])
     def revenue(self, request):
-        booking = self._filter_completed_date_range(
+        completed = self._filter_completed_date_range(
             Booking.objects.filter(status=Booking.Status.COMPLETED)
         )
-
-        statistics = booking.aggregate(
-            total_revenue=Sum("total_price"),
-            average_check=Avg("total_price"),
-        )
-
-        total_revenue = statistics["total_revenue"] or Decimal("0.00")
-        average_check = statistics["average_check"] or Decimal("0.00")
-        completed_bookings = booking.count()
         expenses = self._filter_expense_date_range(Expense.objects.all())
-        total_expenses = expenses.aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
-        procedure_costs = booking.aggregate(
-            total=Sum("material_cost")
-        )["total"] or Decimal("0.00")
+        return Response(self._completed_financials(completed, expenses))
 
-        return Response({
-            "total_revenue": total_revenue,
-            "average_check": average_check,
-            "completed_bookings": completed_bookings,
-            "total_expenses": total_expenses,
-            "procedure_costs": procedure_costs,
-            "net_profit": total_revenue - total_expenses - procedure_costs,
-        })
+    @action(detail=False, methods=["get"], permission_classes=[IsCosmetologist])
+    def profit(self, request):
+        completed = self._filter_completed_date_range(
+            Booking.objects.filter(status=Booking.Status.COMPLETED)
+        )
+        expenses = self._filter_expense_date_range(Expense.objects.all())
+        summary = self._completed_financials(completed, expenses)
+        summary["date_from"] = request.query_params.get("date_from")
+        summary["date_to"] = request.query_params.get("date_to")
+        return Response(summary)
 
     @action(detail=False, methods=["get"], permission_classes=[IsCosmetologist])
     def revenue_chart(self, request):
@@ -510,9 +612,10 @@ class BookingViewSet(ModelViewSet):
             raise serializers.ValidationError("Invalid date format. Use YYYY-MM-DD.")
 
         totals_by_date = {}
-        for completed_on, appointment_date, amount in bookings.values_list(
-            "completed_on", "date", "total_price"
-        ):
+        received_values = bookings.annotate(
+            received_total=Coalesce("amount_received", "total_price")
+        ).values_list("completed_on", "date", "received_total")
+        for completed_on, appointment_date, amount in received_values:
             bucket_date = completed_on or appointment_date
             totals_by_date[bucket_date] = totals_by_date.get(bucket_date, Decimal("0.00")) + amount
 

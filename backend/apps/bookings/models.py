@@ -32,7 +32,23 @@ class Booking(models.Model):
     aftercare_instructions = models.TextField(blank=True, max_length=4000)
     next_visit_date = models.DateField(null=True, blank=True)
     material_cost = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    certificate = models.ForeignKey(
+        "gift_certificates.GiftCertificateOrder",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="applied_bookings",
+    )
+    certificate_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     total_price = models.DecimalField(max_digits=12, decimal_places=2)
+    price_max = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    price_unit = models.CharField(max_length=50, default="за процедуру")
+    amount_received = models.DecimalField(
+        max_digits=12, decimal_places=2, null=True, blank=True
+    )
+    amount_spent = models.DecimalField(
+        max_digits=12, decimal_places=2, null=True, blank=True
+    )
     contact_method = models.CharField(
         max_length=12,
         choices=ContactMethod.choices,
@@ -55,10 +71,38 @@ class Booking(models.Model):
                 name="booking_material_cost_non_negative",
             ),
             models.CheckConstraint(
+                condition=models.Q(certificate_amount__gte=0),
+                name="booking_certificate_amount_non_negative",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(certificate_amount__lte=models.F("total_price")),
+                name="booking_certificate_amount_lte_total",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(amount_received__isnull=True) | models.Q(amount_received__gte=0),
+                name="booking_amount_received_non_negative",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(amount_spent__isnull=True) | models.Q(amount_spent__gte=0),
+                name="booking_amount_spent_non_negative",
+            ),
+            models.CheckConstraint(
                 condition=models.Q(end_time__gt=models.F("start_time")),
                 name="booking_end_after_start",
             )
         ]
+
+    @property
+    def received_total(self):
+        return self.amount_received if self.amount_received is not None else self.total_price
+
+    @property
+    def spent_total(self):
+        return self.amount_spent if self.amount_spent is not None else self.material_cost
+
+    @property
+    def visit_profit(self):
+        return self.received_total - self.spent_total
 
 
 class WaitlistEntry(models.Model):

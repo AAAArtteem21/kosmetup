@@ -7,6 +7,7 @@ from django.db.models import Q
 class Notification(models.Model):
     class NotificationType(models.TextChoices):
         BOOKING_CREATED = "booking_created", "Booking created"
+        NEW_BOOKING_FOR_STAFF = "new_booking_staff", "New booking for staff"
         BOOKING_CONFIRMED = "booking_confirmed", "Booking confirmed"
         BOOKING_CANCELLED = "booking_cancelled", "Booking cancelled"
         BOOKING_RESCHEDULED = "booking_rescheduled", "Booking rescheduled"

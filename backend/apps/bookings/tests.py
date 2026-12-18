@@ -1,5 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, time, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from threading import Barrier
 from unittest import skipUnless
@@ -7,11 +7,14 @@ from unittest.mock import patch
 
 from django.db import IntegrityError, connection, connections, transaction
 from django.db import close_old_connections
+from django.test import override_settings
 from django.urls import reverse
 from django.test import TransactionTestCase
+from django.utils import timezone
 from rest_framework import serializers, status
 from rest_framework.test import APITestCase
 
+from apps.gift_certificates.models import GiftCertificateOrder
 from apps.notifications.models import Notification
 from apps.services.models import Service
 from apps.users.models import Client
@@ -36,7 +39,7 @@ class BookingApiTests(APITestCase):
             password="Strong-Password-932!xyz", role=Client.Role.COSMETOLOGIST,
         )
         self.service = Service.objects.create(
-            name="Facial", description="", cost=Decimal("80.00"),
+            name="Facial", description="", price_min=Decimal("80.00"), price_max=Decimal("80.00"),
             duration_minutes=60,
         )
         self.day = future_date()
@@ -64,7 +67,10 @@ class BookingApiTests(APITestCase):
             booking=booking, notification_type=Notification.NotificationType.BOOKING_CREATED,
         ).exists())
         self.assertEqual(
-            Notification.objects.get(booking=booking).message,
+            Notification.objects.get(
+                booking=booking,
+                notification_type=Notification.NotificationType.BOOKING_CREATED,
+            ).message,
             "\u0412\u0430\u0448\u0430 \u0437\u0430\u043f\u0438\u0441\u044c \u0441\u043e\u0437\u0434\u0430\u043d\u0430",
         )
 
@@ -143,7 +149,7 @@ class BookingApiTests(APITestCase):
         with patch("apps.bookings.views.send_notification.delay"):
             created = self.create_booking()
         new_service = Service.objects.create(
-            name="Short treatment", description="", cost=Decimal("40.00"),
+            name="Short treatment", description="", price_min=Decimal("40.00"), price_max=Decimal("40.00"),
             duration_minutes=45,
         )
         self.client.force_authenticate(self.cosmetologist)
@@ -163,7 +169,7 @@ class BookingApiTests(APITestCase):
         )
         booking = Booking.objects.create(
             client=another_client, service=self.service, date=self.day,
-            start_time=time(10), end_time=time(11), total_price=self.service.cost,
+            start_time=time(10), end_time=time(11), total_price=self.service.price_min,
         )
         self.client.force_authenticate(self.client_user)
         self.assertEqual(self.client.get(reverse("booking-list")).data, [])
@@ -259,7 +265,7 @@ class BookingApiTests(APITestCase):
             client=self.client_user, service=self.service, date=self.day,
             start_time=time(10), end_time=time(11),
             status=Booking.Status.COMPLETED, completed_on=date.today(),
-            total_price=self.service.cost,
+            total_price=self.service.price_min,
         )
         self.client.force_authenticate(self.cosmetologist)
         response = self.client.patch(
@@ -305,17 +311,17 @@ class BookingApiTests(APITestCase):
         self.client_user.save(update_fields=["first_name"])
         included = Booking.objects.create(
             client=self.client_user, service=self.service, date=self.day,
-            start_time=time(10), end_time=time(11), total_price=self.service.cost,
+            start_time=time(10), end_time=time(11), total_price=self.service.price_min,
         )
         Booking.objects.create(
             client=self.client_user, service=self.service,
             date=self.day + timedelta(days=1), start_time=time(10),
-            end_time=time(11), total_price=self.service.cost,
+            end_time=time(11), total_price=self.service.price_min,
         )
         Booking.objects.create(
             client=self.client_user, service=self.service, date=self.day,
             start_time=time(12), end_time=time(13),
-            status=Booking.Status.CANCELLED, total_price=self.service.cost,
+            status=Booking.Status.CANCELLED, total_price=self.service.price_min,
         )
         self.client.force_authenticate(self.client_user)
         denied = self.client.get(reverse("booking-export-schedule"), {
@@ -462,12 +468,248 @@ class BookingApiTests(APITestCase):
         self.assertEqual(len(monthly.data["labels"]), 4)
         self.assertEqual(monthly.data["values"][-1], Decimal("80.00"))
 
+    def test_staff_booking_list_filters_by_status_service_date_and_search(self):
+        other_client = Client.objects.create_user(
+            username="searchable-client", email="searchable@example.com",
+            password="Strong-Password-932!xyz", first_name="Мария",
+        )
+        other_service = Service.objects.create(
+            name="Massage", description="", price_min=Decimal("120.00"), price_max=Decimal("120.00"),
+            duration_minutes=60,
+        )
+        first = Booking.objects.create(
+            client=self.client_user, service=self.service, date=self.day,
+            start_time=time(10), end_time=time(11), total_price=Decimal("80.00"),
+            status=Booking.Status.CONFIRMED, contact_method="telegram",
+            contact_value="@booking_contact",
+        )
+        second = Booking.objects.create(
+            client=other_client, service=other_service,
+            date=self.day + timedelta(days=2), start_time=time(12),
+            end_time=time(13), total_price=Decimal("120.00"),
+            status=Booking.Status.PENDING, contact_method="instagram",
+            contact_value="@instagram_client",
+        )
+        self.client.force_authenticate(self.cosmetologist)
+        url = reverse("booking-list")
+
+        confirmed = self.client.get(url, {"status": "confirmed"})
+        self.assertEqual([str(item["id"]) for item in confirmed.data], [str(first.pk)])
+        by_service = self.client.get(url, {"service": str(other_service.pk)})
+        self.assertEqual([str(item["id"]) for item in by_service.data], [str(second.pk)])
+        by_date = self.client.get(url, {
+            "date_from": self.day.isoformat(), "date_to": self.day.isoformat(),
+        })
+        self.assertEqual([str(item["id"]) for item in by_date.data], [str(first.pk)])
+        for search, expected in (
+            ("searchable", second.pk),
+            ("Massage", second.pk),
+            ("@booking_contact", first.pk),
+            ("Мария", second.pk),
+        ):
+            found = self.client.get(url, {"search": search})
+            self.assertEqual(found.status_code, status.HTTP_200_OK, found.data)
+            self.assertEqual([str(item["id"]) for item in found.data], [str(expected)])
+
+        self.assertEqual(
+            self.client.get(url, {"status": "unknown"}).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.assertEqual(
+            self.client.get(url, {"date_from": "not-a-date"}).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.assertEqual(
+            self.client.get(url, {"date_from": self.day.isoformat(), "date_to": date.today().isoformat()}).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+    def test_new_booking_notifies_assigned_cosmetologist_with_client_contact(self):
+        self.client.force_authenticate(self.client_user)
+        with patch("apps.bookings.views.send_notification.delay"):
+            created = self.create_booking()
+        self.assertEqual(created.status_code, status.HTTP_201_CREATED, created.data)
+        staff_notification = Notification.objects.get(
+            booking_id=created.data["id"],
+            notification_type=Notification.NotificationType.NEW_BOOKING_FOR_STAFF,
+        )
+        self.assertEqual(staff_notification.recipient, self.cosmetologist)
+        self.assertIn(self.client_user.username, staff_notification.message)
+        self.assertIn("telegram", staff_notification.message)
+
+    @override_settings(CANCELLATION_HOURS_BEFORE=24)
+    def test_client_cancellation_enforces_started_visit_and_cutoff_window(self):
+        fixed_now = timezone.make_aware(datetime(2030, 5, 10, 10, 0))
+        booking_day = date(2030, 5, 10)
+        started = Booking.objects.create(
+            client=self.client_user, service=self.service, date=booking_day,
+            start_time=time(9), end_time=time(10), total_price=Decimal("80.00"),
+        )
+        too_soon = Booking.objects.create(
+            client=self.client_user, service=self.service, date=booking_day,
+            start_time=time(11), end_time=time(12), total_price=Decimal("80.00"),
+        )
+        allowed = Booking.objects.create(
+            client=self.client_user, service=self.service,
+            date=booking_day + timedelta(days=1), start_time=time(11),
+            end_time=time(12), total_price=Decimal("80.00"),
+        )
+        self.client.force_authenticate(self.client_user)
+        with patch("apps.bookings.views.timezone.now", return_value=fixed_now), \
+             patch("apps.bookings.views.send_notification.delay"):
+            self.assertEqual(
+                self.client.post(reverse("booking-cancel", args=[started.pk])).status_code,
+                status.HTTP_400_BAD_REQUEST,
+            )
+            self.assertEqual(
+                self.client.post(reverse("booking-cancel", args=[too_soon.pk])).status_code,
+                status.HTTP_400_BAD_REQUEST,
+            )
+            cancelled = self.client.post(reverse("booking-cancel", args=[allowed.pk]))
+            self.assertEqual(cancelled.status_code, status.HTTP_204_NO_CONTENT)
+        started.refresh_from_db()
+        too_soon.refresh_from_db()
+        allowed.refresh_from_db()
+        self.assertEqual(started.status, Booking.Status.PENDING)
+        self.assertEqual(too_soon.status, Booking.Status.PENDING)
+        self.assertEqual(allowed.status, Booking.Status.CANCELLED)
+
+        self.client.force_authenticate(self.cosmetologist)
+        with patch("apps.bookings.views.timezone.now", return_value=fixed_now), \
+             patch("apps.bookings.views.send_notification.delay"):
+            staff_cancel = self.client.post(reverse("booking-cancel", args=[too_soon.pk]))
+        self.assertEqual(staff_cancel.status_code, status.HTTP_204_NO_CONTENT)
+
+    def test_booking_update_recalculates_certificate_discount_for_new_service(self):
+        cheaper = Service.objects.create(
+            name="Express care", description="", price_min=Decimal("20.00"), price_max=Decimal("20.00"),
+            duration_minutes=30,
+        )
+        original_service = Service.objects.create(
+            name="Premium care", description="", price_min=Decimal("800.00"), price_max=Decimal("800.00"),
+            duration_minutes=60,
+        )
+        certificate = GiftCertificateOrder.objects.create(
+            buyer=self.client_user, amount=Decimal("500.00"),
+            recipient_name="Recipient", recipient_email=self.client_user.email,
+            status=GiftCertificateOrder.Status.ISSUED, code="ZAK-ABCDEF1234",
+        )
+        booking = Booking.objects.create(
+            client=self.client_user, service=original_service, date=self.day,
+            start_time=time(10), end_time=time(11),
+            total_price=Decimal("800.00"), certificate=certificate,
+            certificate_amount=Decimal("500.00"),
+        )
+        self.client.force_authenticate(self.cosmetologist)
+        with patch("apps.bookings.views.send_notification.delay"):
+            response = self.client.patch(
+                reverse("booking-detail", args=[booking.pk]),
+                {"service": str(cheaper.pk)}, format="json",
+            )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        booking.refresh_from_db()
+        self.assertEqual(booking.total_price, Decimal("20.00"))
+        self.assertEqual(booking.certificate_amount, Decimal("20.00"))
+        self.assertEqual(response.data["amount_due"], "0.00")
+
     def test_model_rejects_negative_price_and_non_positive_interval(self):
         with self.assertRaises(IntegrityError), transaction.atomic():
             Booking.objects.create(
                 client=self.client_user, service=self.service, date=self.day,
                 start_time=time(11), end_time=time(10), total_price=Decimal("1.00"),
             )
+
+
+    def test_booking_snapshots_price_range_and_unit_from_service(self):
+        ranged_service = Service.objects.create(
+            name="Ranged care", description="", price_min=Decimal("60.00"),
+            price_max=Decimal("100.00"), price_unit="за 1 мл",
+            duration_minutes=60,
+        )
+        self.client.force_authenticate(self.client_user)
+        with patch("apps.bookings.views.send_notification.delay"):
+            response = self.create_booking(service=ranged_service)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertEqual(response.data["total_price"], "60.00")
+        self.assertEqual(response.data["price_max"], "100.00")
+        self.assertEqual(response.data["price_unit"], "за 1 мл")
+        booking = Booking.objects.get(pk=response.data["id"])
+        self.assertEqual(booking.total_price, Decimal("60.00"))
+        self.assertEqual(booking.price_max, Decimal("100.00"))
+        self.assertEqual(booking.price_unit, "за 1 мл")
+
+    def test_completed_visit_financials_drive_profit_reports(self):
+        self.client.force_authenticate(self.client_user)
+        with patch("apps.bookings.views.send_notification.delay"):
+            created = self.create_booking()
+        booking_id = created.data["id"]
+        financials_url = reverse("booking-financials", args=[booking_id])
+
+        # Financials are unavailable before the visit is completed.
+        self.client.force_authenticate(self.cosmetologist)
+        early = self.client.patch(financials_url, {"amount_received": "90.00"}, format="json")
+        self.assertEqual(early.status_code, status.HTTP_400_BAD_REQUEST)
+
+        with patch("apps.bookings.views.send_notification.delay"):
+            self.client.post(reverse("booking-confirm", args=[booking_id]))
+        self.client.post(reverse("booking-complete", args=[booking_id]))
+
+        invalid = self.client.patch(financials_url, {"amount_received": "-1.00"}, format="json")
+        self.assertEqual(invalid.status_code, status.HTTP_400_BAD_REQUEST)
+        empty = self.client.patch(financials_url, {}, format="json")
+        self.assertEqual(empty.status_code, status.HTTP_400_BAD_REQUEST)
+
+        response = self.client.patch(
+            financials_url,
+            {"amount_received": "90.00", "amount_spent": "20.00"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(response.data["amount_received"], "90.00")
+        self.assertEqual(response.data["amount_spent"], "20.00")
+        self.assertEqual(response.data["profit"], "70.00")
+
+        today = date.today().isoformat()
+        params = {"date_from": today, "date_to": today}
+        Expense.objects.create(
+            date=date.today(), amount=Decimal("5.00"),
+            category=Expense.Category.RENT, description="Room",
+        )
+        revenue = self.client.get(reverse("booking-revenue"), params)
+        self.assertEqual(revenue.data["total_revenue"], Decimal("90.00"))
+        self.assertEqual(revenue.data["procedure_costs"], Decimal("20.00"))
+        self.assertEqual(revenue.data["total_expenses"], Decimal("5.00"))
+        self.assertEqual(revenue.data["net_profit"], Decimal("65.00"))
+        self.assertEqual(revenue.data["average_check"], Decimal("90.00"))
+
+        profit = self.client.get(reverse("booking-profit"), params)
+        self.assertEqual(profit.status_code, status.HTTP_200_OK)
+        self.assertEqual(profit.data["net_profit"], Decimal("65.00"))
+        self.assertEqual(profit.data["date_from"], today)
+        self.assertEqual(profit.data["date_to"], today)
+
+        chart = self.client.get(reverse("booking-revenue-chart"), params)
+        self.assertEqual(chart.status_code, status.HTTP_200_OK)
+        self.assertEqual(chart.data["values"], [Decimal("90.00")])
+
+        stats = self.client.get(reverse("booking-statistics"), params)
+        self.assertEqual(stats.data["net_profit"], Decimal("65.00"))
+        self.assertEqual(stats.data["procedure_costs"], Decimal("20.00"))
+
+        # Updating only one field preserves the other, and clients cannot write or read financials.
+        only_received = self.client.patch(
+            financials_url, {"amount_received": "85.00"}, format="json"
+        )
+        self.assertEqual(only_received.data["amount_spent"], "20.00")
+        self.assertEqual(only_received.data["profit"], "65.00")
+
+        self.client.force_authenticate(self.client_user)
+        denied = self.client.patch(financials_url, {"amount_received": "1.00"}, format="json")
+        self.assertEqual(denied.status_code, status.HTTP_403_FORBIDDEN)
+        detail = self.client.get(reverse("booking-detail", args=[booking_id]))
+        self.assertEqual(detail.status_code, status.HTTP_200_OK)
+        for field in ("amount_received", "amount_spent", "profit", "material_cost"):
+            self.assertNotIn(field, detail.data)
 
 
 @skipUnless(connection.vendor == "postgresql", "select_for_update concurrency requires PostgreSQL")
@@ -482,7 +724,7 @@ class ConcurrentBookingTests(TransactionTestCase):
             password="Strong-Password-932!xyz", role=Client.Role.COSMETOLOGIST,
         )
         self.service = Service.objects.create(
-            name="Concurrent service", description="", cost=Decimal("80.00"),
+            name="Concurrent service", description="", price_min=Decimal("80.00"), price_max=Decimal("80.00"),
             duration_minutes=60,
         )
         self.day = future_date()

@@ -26,3 +26,8 @@ class NotificationViewset(ReadOnlyModelViewSet):
             notification.save(update_fields=["is_read"])
 
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+    @action(detail=False, methods=["post"])
+    def mark_all_read(self, request):
+        updated = self.get_queryset().filter(is_read=False).update(is_read=True)
+        return Response({"updated": updated}, status=status.HTTP_200_OK)

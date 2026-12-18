@@ -2,13 +2,30 @@ from celery import shared_task
 from apps.notifications.models import Notification
 from django.conf import settings
 from django.utils import timezone
-from datetime import timedelta, datetime
+from datetime import timedelta
 from django.db import transaction, IntegrityError
 from django.db.models import Q
 from django.core.mail import send_mail
 from apps.bookings.models import Booking
-from apps.notifications.models import Notification
 from apps.notifications.services import create_notification
+import json
+import logging
+import urllib.request
+
+logger = logging.getLogger(__name__)
+
+
+def send_telegram_message(chat_id, text):
+    url = f"https://api.telegram.org/bot{settings.TELEGRAM_BOT_TOKEN}/sendMessage"
+    payload = json.dumps({"chat_id": chat_id, "text": text}).encode("utf-8")
+    request = urllib.request.Request(
+        url,
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(request, timeout=10) as response:  # noqa: S310
+        return response.read()
 
 
 @shared_task(
@@ -39,6 +56,19 @@ def send_notification(self, notification_id):
             recipient_list=[notification.recipient.email],
             fail_silently=False,
         )
+
+        if settings.TELEGRAM_BOT_TOKEN and notification.recipient.telegram_chat_id:
+            try:
+                send_telegram_message(
+                    notification.recipient.telegram_chat_id,
+                    notification.message,
+                )
+            except Exception as telegram_error:  # pragma: no cover - depends on Telegram
+                logger.warning(
+                    "Could not send Telegram notification %s: %s",
+                    notification.id,
+                    telegram_error,
+                )
 
     except Exception as error:
         notification.last_error = str(error)

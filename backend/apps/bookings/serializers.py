@@ -12,6 +12,8 @@ class BookingSerializer(serializers.ModelSerializer):
     client_name = serializers.SerializerMethodField()
     client_email = serializers.EmailField(source="client.email", read_only=True)
     client_care_notes = serializers.CharField(source="client.care_notes", read_only=True)
+    amount_due = serializers.SerializerMethodField()
+    profit = serializers.SerializerMethodField()
     contact_method = serializers.ChoiceField(
         choices=Booking.ContactMethod.choices,
         required=True,
@@ -38,7 +40,15 @@ class BookingSerializer(serializers.ModelSerializer):
             "aftercare_instructions",
             "next_visit_date",
             "material_cost",
+            "certificate",
+            "certificate_amount",
+            "amount_due",
             "total_price",
+            "price_max",
+            "price_unit",
+            "amount_received",
+            "amount_spent",
+            "profit",
             "contact_method",
             "contact_value",
             "created_at",
@@ -56,7 +66,13 @@ class BookingSerializer(serializers.ModelSerializer):
             "aftercare_instructions",
             "next_visit_date",
             "material_cost",
+            "certificate",
+            "certificate_amount",
             "total_price",
+            "price_max",
+            "price_unit",
+            "amount_received",
+            "amount_spent",
             "end_time",
             "created_at",
             "updated_at",
@@ -65,12 +81,24 @@ class BookingSerializer(serializers.ModelSerializer):
     def get_client_name(self, booking):
         return booking.client.get_full_name() or booking.client.username
 
+    def get_amount_due(self, booking):
+        return str(max(booking.total_price - booking.certificate_amount, Decimal("0.00")))
+
+    def get_profit(self, booking):
+        return str(booking.visit_profit)
+
     def get_fields(self):
         fields = super().get_fields()
         request = self.context.get("request")
         if not request or getattr(request.user, "role", None) != Client.Role.COSMETOLOGIST:
-            fields.pop("cosmetologist_notes", None)
-            fields.pop("material_cost", None)
+            for field in (
+                "cosmetologist_notes",
+                "material_cost",
+                "amount_received",
+                "amount_spent",
+                "profit",
+            ):
+                fields.pop(field, None)
         return fields
 
     def to_representation(self, instance):
@@ -103,7 +131,9 @@ class BookingSerializer(serializers.ModelSerializer):
             self.validate_working_hours(date, start_time, end_time)
             self.validate_booking_conflicts(date, start_time, end_time)
             validated_data.update({
-                "total_price": service.cost,
+                "total_price": service.price_min,
+                "price_max": service.price_max,
+                "price_unit": service.price_unit,
                 "material_cost": service.material_cost,
                 "end_time": end_time,
             })
@@ -157,10 +187,16 @@ class BookingSerializer(serializers.ModelSerializer):
             )
 
             validated_data.update({
-                "total_price": service.cost,
+                "total_price": service.price_min,
+                "price_max": service.price_max,
+                "price_unit": service.price_unit,
                 "material_cost": service.material_cost,
                 "end_time": end_time,
             })
+            if booking.certificate_id:
+                validated_data["certificate_amount"] = min(
+                    booking.certificate.amount, service.price_min
+                )
 
             for field, value in validated_data.items():
                 setattr(booking, field, value)
@@ -287,3 +323,19 @@ class WaitlistEntrySerializer(serializers.ModelSerializer):
         if not value.is_active:
             raise serializers.ValidationError("This service is inactive.")
         return value
+
+
+class BookingFinancialsSerializer(serializers.Serializer):
+    amount_received = serializers.DecimalField(
+        max_digits=12, decimal_places=2, min_value=Decimal("0.00"), required=False
+    )
+    amount_spent = serializers.DecimalField(
+        max_digits=12, decimal_places=2, min_value=Decimal("0.00"), required=False
+    )
+
+    def validate(self, attrs):
+        if not attrs:
+            raise serializers.ValidationError(
+                "Укажите полученную сумму или расходы по визиту."
+            )
+        return attrs
