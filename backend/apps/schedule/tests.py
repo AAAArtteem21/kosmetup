@@ -108,7 +108,7 @@ class AvailabilityApiTests(APITestCase):
             password="Strong-Password-932!xyz",
         )
         self.service = Service.objects.create(
-            name="Treatment", description="", cost=Decimal("50.00"),
+            name="Treatment", description="", price_min=Decimal("50.00"), price_max=Decimal("50.00"),
             duration_minutes=60,
         )
         self.day = next_weekday(0)
@@ -130,7 +130,7 @@ class AvailabilityApiTests(APITestCase):
         Booking.objects.create(
             client=other, service=self.service, date=self.day,
             start_time=time(9), end_time=time(10),
-            total_price=self.service.cost,
+            total_price=self.service.price_min,
         )
 
         response = self.get_slots()
@@ -145,7 +145,7 @@ class AvailabilityApiTests(APITestCase):
         Booking.objects.create(
             client=other, service=self.service, date=self.day,
             start_time=time(9), end_time=time(10),
-            status=Booking.Status.CANCELLED, total_price=self.service.cost,
+            status=Booking.Status.CANCELLED, total_price=self.service.price_min,
         )
         self.assertEqual(self.get_slots().data["slots"], ["09:00", "09:30", "10:00"])
 
