@@ -1,9 +1,12 @@
+import re
 from io import StringIO
 import tempfile
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.contrib import admin
+from django.core import mail
+from django.core.cache import cache
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import IntegrityError
@@ -14,6 +17,7 @@ from rest_framework.test import APITestCase
 
 from .admin import ClientAdmin
 from .models import Client
+from .views import make_email_verification_token
 from apps.bookings.models import Booking
 from apps.gift_certificates.models import GiftCertificateOrder
 from apps.notifications.models import Notification
@@ -25,6 +29,181 @@ from .management.commands.seed_demo import DEMO_PASSWORD
 
 class AuthenticationTests(APITestCase):
     password = "Strong-Password-932!xyz"
+
+    def setUp(self):
+        cache.clear()
+
+    def test_registration_tracks_consent_and_sends_verification_email(self):
+        response = self.client.post(
+            reverse("register"),
+            {
+                "username": "consent-client",
+                "email": "consent-client@example.com",
+                "password": self.password,
+                "consent_accepted": True,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        user = Client.objects.get(username="consent-client")
+        self.assertIsNotNone(user.consent_accepted_at)
+        self.assertIsNone(user.email_verified_at)
+        self.assertFalse(response.data["user"]["email_verified"])
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, ["consent-client@example.com"])
+        self.assertIn("verify_email=", mail.outbox[0].body)
+
+    def test_email_verification_and_resend_after_email_change(self):
+        user = Client.objects.create_user(
+            username="verify-client",
+            email="verify-client@example.com",
+            password=self.password,
+        )
+        invalid = self.client.post(
+            reverse("verify_email"), {"token": "not-a-token"}, format="json"
+        )
+        self.assertEqual(invalid.status_code, status.HTTP_400_BAD_REQUEST)
+
+        valid = self.client.post(
+            reverse("verify_email"),
+            {"token": make_email_verification_token(user)},
+            format="json",
+        )
+        self.assertEqual(valid.status_code, status.HTTP_200_OK, valid.data)
+        user.refresh_from_db()
+        self.assertIsNotNone(user.email_verified_at)
+
+        self.client.force_authenticate(user)
+        already = self.client.post(reverse("resend_verification"))
+        self.assertEqual(already.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(mail.outbox), 0)
+
+        mail.outbox.clear()
+        stale_token = make_email_verification_token(user)
+        changed = self.client.patch(
+            reverse("me"), {"email": "verify-client-new@example.com"}, format="json"
+        )
+        self.assertEqual(changed.status_code, status.HTTP_200_OK, changed.data)
+        self.assertFalse(changed.data["email_verified"])
+        user.refresh_from_db()
+        self.assertIsNone(user.email_verified_at)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, ["verify-client-new@example.com"])
+
+        stale = self.client.post(
+            reverse("verify_email"), {"token": stale_token}, format="json"
+        )
+        self.assertEqual(stale.status_code, status.HTTP_400_BAD_REQUEST)
+        user.refresh_from_db()
+        self.assertIsNone(user.email_verified_at)
+
+        self.client.force_authenticate(user)
+        resent = self.client.post(reverse("resend_verification"))
+        self.assertEqual(resent.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(mail.outbox), 2)
+
+    def test_logout_blacklists_refresh_token_and_validates_input(self):
+        user = Client.objects.create_user(
+            username="logout-client",
+            email="logout-client@example.com",
+            password=self.password,
+        )
+        tokens = self.client.post(
+            reverse("token_obtain_pair"),
+            {"username": user.username, "password": self.password},
+            format="json",
+        ).data
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {tokens['access']}")
+
+        missing = self.client.post(reverse("logout"), {}, format="json")
+        self.assertEqual(missing.status_code, status.HTTP_400_BAD_REQUEST)
+
+        response = self.client.post(
+            reverse("logout"), {"refresh": tokens["refresh"]}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_205_RESET_CONTENT)
+        refresh_response = self.client.post(
+            reverse("token_refresh"), {"refresh": tokens["refresh"]}, format="json"
+        )
+        self.assertEqual(refresh_response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_password_change_checks_old_password_and_updates_credentials(self):
+        user = Client.objects.create_user(
+            username="change-password-client",
+            email="change-password-client@example.com",
+            password=self.password,
+        )
+        self.client.force_authenticate(user)
+        wrong = self.client.post(
+            reverse("password_change"),
+            {"old_password": "wrong-password", "new_password": "Velvet-Comet-Orbit-7321!"},
+            format="json",
+        )
+        self.assertEqual(wrong.status_code, status.HTTP_400_BAD_REQUEST)
+
+        new_password = "Velvet-Comet-Orbit-7321!"
+        changed = self.client.post(
+            reverse("password_change"),
+            {"old_password": self.password, "new_password": new_password},
+            format="json",
+        )
+        self.assertEqual(changed.status_code, status.HTTP_200_OK, changed.data)
+        user.refresh_from_db()
+        self.assertTrue(user.check_password(new_password))
+        self.client.force_authenticate(None)
+        login = self.client.post(
+            reverse("token_obtain_pair"),
+            {"username": user.username, "password": new_password},
+            format="json",
+        )
+        self.assertEqual(login.status_code, status.HTTP_200_OK)
+
+    def test_password_reset_request_and_confirm_flow(self):
+        user = Client.objects.create_user(
+            username="reset-client",
+            email="reset-client@example.com",
+            password=self.password,
+        )
+        unknown = self.client.post(
+            reverse("password_reset"), {"email": "unknown@example.com"}, format="json"
+        )
+        self.assertEqual(unknown.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(mail.outbox), 0)
+
+        requested = self.client.post(
+            reverse("password_reset"), {"email": user.email}, format="json"
+        )
+        self.assertEqual(requested.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(mail.outbox), 1)
+        match = re.search(r"uid=([^&\s]+)&token=([^\s]+)", mail.outbox[0].body)
+        self.assertIsNotNone(match)
+        uid, token = match.groups()
+
+        bad = self.client.post(
+            reverse("password_reset_confirm"),
+            {"uid": uid, "token": "invalid-token", "new_password": "Lunar-Pebble-Canyon-9182!"},
+            format="json",
+        )
+        self.assertEqual(bad.status_code, status.HTTP_400_BAD_REQUEST)
+
+        new_password = "Lunar-Pebble-Canyon-9182!"
+        confirmed = self.client.post(
+            reverse("password_reset_confirm"),
+            {"uid": uid, "token": token, "new_password": new_password},
+            format="json",
+        )
+        self.assertEqual(confirmed.status_code, status.HTTP_200_OK, confirmed.data)
+        user.refresh_from_db()
+        self.assertTrue(user.check_password(new_password))
+
+    def test_studio_info_endpoint_is_public(self):
+        response = self.client.get(reverse("studio_info"))
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["name"], "Zakolyuka")
+        self.assertIn("address", response.data)
+        self.assertIn("working_hours", response.data)
+        self.assertIn("telegram_bot_username", response.data)
 
     def test_registration_creates_user_and_returns_tokens(self):
         response = self.client.post(
@@ -181,7 +360,10 @@ class SeedDemoCommandTests(TestCase):
 
     def test_seed_command_is_idempotent_and_only_resets_password_on_request(self):
         with override_settings(MEDIA_ROOT=self.media_dir.name):
+            PortfolioWork.objects.create(title="МАКЕТ — Уход и сияние", views_count=24)
             call_command("seed_demo", confirm=True, stdout=StringIO())
+            self.assertEqual(PortfolioWork.objects.count(), 8)
+            self.assertFalse(PortfolioWork.objects.filter(title__startswith="МАКЕТ").exists())
             counts = (
                 Client.objects.count(),
                 Service.objects.count(),
