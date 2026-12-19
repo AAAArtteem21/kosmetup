@@ -3,6 +3,7 @@ import tempfile
 from datetime import date, time, timedelta
 from decimal import Decimal
 from pathlib import Path
+from unittest.mock import patch
 
 from django.db import IntegrityError, transaction
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -275,3 +276,41 @@ class ServiceApiTests(APITestCase):
                 price_max=Decimal("10.00"), material_cost=Decimal("-1.00"),
                 duration_minutes=30,
             )
+
+
+class ImageUploadSecurityTests(APITestCase):
+    def setUp(self):
+        self.media_dir = tempfile.TemporaryDirectory(prefix="kosmetup-image-security-")
+        self.addCleanup(self.media_dir.cleanup)
+        media_settings = override_settings(MEDIA_ROOT=Path(self.media_dir.name))
+        media_settings.enable()
+        self.addCleanup(media_settings.disable)
+        self.cosmetologist = Client.objects.create_user(
+            username="image-security-pro",
+            email="image-security-pro@example.com",
+            password="Strong-Password-932!xyz",
+            role=Client.Role.COSMETOLOGIST,
+        )
+
+    def test_image_with_excessive_resolution_is_rejected(self):
+        image_bytes = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGM8Ma2CgYGBiQEMABaCAdrnCreoAAAAAElFTkSuQmCC"
+        )
+        self.client.force_authenticate(self.cosmetologist)
+        with patch("apps.services.validators.MAX_IMAGE_PIXELS", 0):
+            response = self.client.post(
+                reverse("service-list"),
+                {
+                    "name": "Lips",
+                    "description": "Lip treatment",
+                    "price_min": "70.00",
+                    "price_max": "90.00",
+                    "duration_minutes": "45",
+                    "image": SimpleUploadedFile(
+                        "lips.png", image_bytes, content_type="image/png"
+                    ),
+                },
+                format="multipart",
+            )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("image", response.data)

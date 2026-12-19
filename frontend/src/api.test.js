@@ -102,6 +102,18 @@ describe('api client', () => {
     expect(headers.has('Content-Type')).toBe(false)
   })
 
+  it('clears saved tokens when loading the profile after sign-in fails', async () => {
+    const { signIn } = await import('./api')
+    fetchMock
+      .mockResolvedValueOnce(response({ data: { access: 'access-3', refresh: 'refresh-3' } }))
+      .mockResolvedValueOnce(response({ status: 500, data: { detail: 'Server error' } }))
+
+    await expect(signIn('client', 'password')).rejects.toMatchObject({ status: 500 })
+
+    expect(localStorage.getItem(ACCESS_KEY)).toBeNull()
+    expect(localStorage.getItem(REFRESH_KEY)).toBeNull()
+  })
+
   it('extracts the first API validation message and keeps the status', async () => {
     const { apiRequest } = await import('./api')
     fetchMock.mockResolvedValueOnce(response({ status: 400, data: { email: ['Укажите почту'] } }))

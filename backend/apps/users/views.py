@@ -142,10 +142,14 @@ class LogoutView(APIView):
     @extend_schema(request={"application/json": {"type": "object", "properties": {"refresh": {"type": "string"}}}})
     def post(self, request):
         refresh = request.data.get("refresh")
-        if not refresh:
+        if not refresh or not isinstance(refresh, str):
             raise ValidationError({"refresh": "Укажите refresh-токен."})
         try:
-            RefreshToken(refresh).blacklist()
+            token = RefreshToken(refresh)
+            token_user_id = token.payload.get("user_id")
+            if token_user_id is None or str(token_user_id) != str(request.user.pk):
+                raise ValidationError({"refresh": "Токен принадлежит другому пользователю."})
+            token.blacklist()
         except TokenError as exc:
             raise ValidationError({"refresh": "Токен недействителен."}) from exc
         return Response(status=status.HTTP_205_RESET_CONTENT)

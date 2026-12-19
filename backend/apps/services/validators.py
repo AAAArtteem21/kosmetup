@@ -2,6 +2,7 @@ from PIL import Image, UnidentifiedImageError
 from rest_framework import serializers
 
 MAX_IMAGE_SIZE = 8 * 1024 * 1024
+MAX_IMAGE_PIXELS = 40_000_000
 ALLOWED_EXTENSIONS = {"jpg", "jpeg", "png", "webp"}
 ALLOWED_FORMATS = {"JPEG", "PNG", "WEBP"}
 
@@ -27,11 +28,16 @@ def validate_uploaded_image(image):
     try:
         position = image.tell() if hasattr(image, "tell") else 0
         with Image.open(image) as picture:
+            width, height = picture.size
+            if width * height > MAX_IMAGE_PIXELS:
+                raise serializers.ValidationError(
+                    "Разрешение изображения слишком большое."
+                )
             picture.verify()
             image_format = picture.format
         if hasattr(image, "seek"):
             image.seek(position)
-    except (UnidentifiedImageError, OSError, ValueError, SyntaxError):
+    except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError, SyntaxError):
         raise serializers.ValidationError(
             "Файл повреждён или не является изображением JPG, PNG или WebP."
         )

@@ -71,7 +71,12 @@ export async function signIn(username, password) {
     method: 'POST', body: JSON.stringify({ username, password }),
   }, false)
   saveTokens(tokens)
-  return apiRequest('/auth/me/')
+  try {
+    return await apiRequest('/auth/me/')
+  } catch (error) {
+    clearTokens()
+    throw error
+  }
 }
 
 export async function signUp(payload) {

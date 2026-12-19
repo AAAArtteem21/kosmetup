@@ -347,6 +347,41 @@ class AuthenticationTests(APITestCase):
         message_user.assert_called_once()
 
 
+    def test_logout_cannot_blacklist_another_users_refresh_token(self):
+        first = Client.objects.create_user(
+            username="logout-first",
+            email="logout-first@example.com",
+            password=self.password,
+        )
+        second = Client.objects.create_user(
+            username="logout-second",
+            email="logout-second@example.com",
+            password=self.password,
+        )
+        first_tokens = self.client.post(
+            reverse("token_obtain_pair"),
+            {"username": first.username, "password": self.password},
+            format="json",
+        ).data
+        second_tokens = self.client.post(
+            reverse("token_obtain_pair"),
+            {"username": second.username, "password": self.password},
+            format="json",
+        ).data
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {first_tokens['access']}")
+
+        denied = self.client.post(
+            reverse("logout"), {"refresh": second_tokens["refresh"]}, format="json"
+        )
+        self.assertEqual(denied.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # The other user's refresh token must remain usable.
+        refreshed = self.client.post(
+            reverse("token_refresh"), {"refresh": second_tokens["refresh"]}, format="json"
+        )
+        self.assertEqual(refreshed.status_code, status.HTTP_200_OK, refreshed.data)
+
+
 class SeedDemoCommandTests(TestCase):
     def setUp(self):
         self.media_dir = tempfile.TemporaryDirectory(prefix="zakolyuka-seed-tests-")

@@ -250,3 +250,39 @@ class PortfolioApiTests(APITestCase):
         self.assertTrue(PortfolioWork.objects.filter(pk=work.pk).exists())
         work.refresh_from_db()
         self.assertEqual(work.views_count, 0)
+
+
+class MediaServingSecurityTests(APITestCase):
+    list_url = "/api/portfolio/works/"
+
+    def make_upload(self):
+        return PortfolioApiTests.make_upload(self)
+
+    def setUp(self):
+        self.media_dir = tempfile.TemporaryDirectory(prefix="kosmetup-media-security-")
+        self.addCleanup(self.media_dir.cleanup)
+        media_settings = override_settings(MEDIA_ROOT=Path(self.media_dir.name))
+        media_settings.enable()
+        self.addCleanup(media_settings.disable)
+        self.pro = Client.objects.create_user(
+            username="media-pro",
+            email="media-pro@example.com",
+            password="Strong-Password-932!xyz",
+            role=Client.Role.COSMETOLOGIST,
+        )
+
+    def test_media_files_are_not_served_when_disabled(self):
+        self.client.force_authenticate(self.pro)
+        created = self.client.post(
+            self.list_url,
+            {"image": self.make_upload(), "title": "Private media"},
+            format="multipart",
+        )
+        self.assertEqual(created.status_code, status.HTTP_201_CREATED, created.data)
+        with override_settings(DEBUG=False, SERVE_MEDIA_FILES=False):
+            denied = self.client.get(created.data["image"])
+        self.assertEqual(denied.status_code, status.HTTP_404_NOT_FOUND)
+        with override_settings(DEBUG=False, SERVE_MEDIA_FILES=True):
+            allowed = self.client.get(created.data["image"])
+            self.assertEqual(allowed.status_code, status.HTTP_200_OK)
+            allowed.close()
