@@ -149,10 +149,24 @@ const weekdays = ['Понедельник', 'Вторник', 'Среда', 'Ч�
           </div>
           <p v-else class="panel-hint">Каталог услуг скоро появится.</p>
         </div>
-        <div v-if="landingPortfolio.length" class="public-block">
-          <div class="section-head"><h3>Работы косметолога</h3><span class="summary-count">{{ landingPortfolio.length }}</span></div>
+        <div v-if="landingPortfolio.length" class="public-block public-works-block">
+          <div class="section-head works-section-head">
+            <div><h3>Работы косметолога</h3><p class="works-lead">Реальные результаты процедур в студии Zakolyuka.</p></div>
+            <span class="summary-count">{{ landingPortfolio.length }} работ</span>
+          </div>
           <div class="public-portfolio-grid">
-            <figure v-for="work in landingPortfolio" :key="work.id" :class="{ 'is-video': work.media_type === 'video' }"><video v-if="work.media_type === 'video'" :src="work.video" muted playsinline controls preload="metadata"></video><img v-else :src="work.image" :alt="work.title" /><span v-if="work.media_type === 'video'" class="portfolio-video-badge">Видео</span><figcaption>{{ work.title }}</figcaption></figure>
+            <figure v-for="work in landingPortfolio" :key="work.id" class="public-work-card" :class="{ 'is-video': work.media_type === 'video' }">
+              <div class="public-work-media">
+                <video v-if="work.media_type === 'video'" :src="work.video" muted playsinline controls preload="metadata"></video>
+                <img v-else :src="work.image" :alt="work.title" />
+                <span v-if="work.media_type === 'video'" class="portfolio-video-badge">Видео</span>
+              </div>
+              <figcaption>
+                <strong>{{ work.title }}</strong>
+                <small v-if="work.caption">{{ work.caption }}</small>
+                <span class="public-work-meta"><Eye :size="14" /> {{ work.views_count }}</span>
+              </figcaption>
+            </figure>
           </div>
         </div>
         <p class="panel-hint public-payment-note">Онлайн-оплата не требуется. Оплата визита и подарочных сертификатов производится после процедуры или при подтверждении у косметолога.</p>
@@ -291,11 +305,59 @@ const weekdays = ['Понедельник', 'Вторник', 'Среда', 'Ч�
               <article v-for="order in certificateOrders" :key="order.id" class="certificate-row"><div class="certificate-row-main"><strong>{{ Number(order.amount).toLocaleString('uk-UA') }} ₴ &#183; {{ order.recipient_name }}</strong><small>{{ order.buyer_name }} &#183; {{ order.buyer_email }} &#183; {{ order.recipient_email }} &#183; {{ new Date(order.created_at).toLocaleDateString('ru-RU') }}</small><small v-if="order.expires_at">Действует до {{ new Date(order.expires_at).toLocaleDateString('ru-RU') }}</small><small v-if="order.redeemed_at">Использован {{ new Date(order.redeemed_at).toLocaleDateString('ru-RU') }}</small><p v-if="order.message">{{ order.message }}</p></div><span class="status-pill" :class="{ waiting: order.status === 'requested' }">{{ order.status === 'redeemed' ? 'Использован' : order.status === 'issued' ? (order.is_expired ? 'Срок истёк' : 'Выдан') : 'Ожидает оплаты' }}</span><button v-if="order.status === 'requested'" class="quiet-action" @click="issueGiftCertificate(order.id)">Выдать после оплаты</button><button v-else-if="order.code" class="quiet-action" @click="copyCertificateCode(order.code)">{{ order.code }} &#183; Копировать</button></article>
             </section>
 
-            <section v-if="staffActive === staffNav[8].label" class="surface management-panel portfolio-panel">
-              <div class="section-head"><div><h2>&#1056;&#1072;&#1073;&#1086;&#1090;&#1099; &#1082;&#1086;&#1089;&#1084;&#1077;&#1090;&#1086;&#1083;&#1086;&#1075;&#1072;</h2></div><span class="summary-count">{{ portfolioWorks.length }} работ</span></div>
-              <form class="portfolio-upload" @submit.prevent="uploadPortfolioWork"><label class="portfolio-file"><Images :size="20" /><span>{{ portfolioFile?.name || 'Выберите фото или видео работы' }}</span><input type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime,video/x-m4v" required @change="selectPortfolioFile" /></label><label class="field-label">Название<input v-model="portfolioForm.title" maxlength="120" required placeholder="Например, результат чистки лица" /></label><label class="field-label">Описание<textarea v-model="portfolioForm.caption" maxlength="1200" rows="2" placeholder="Коротко о процедуре и результате"></textarea></label><button class="primary-button compact-button" :disabled="portfolioBusy"><Plus :size="15" />{{ portfolioBusy ? 'Загружаю...' : 'Опубликовать работу' }}</button><small class="portfolio-hint">Фото JPG, PNG и WebP до 8 МБ или видео MP4, WebM и MOV до 100 МБ. Работы увидят клиенты.</small></form>
-              <div v-if="!portfolioWorks.length" class="empty-appointment">&#1055;&#1086;&#1082;&#1072; &#1088;&#1072;&#1073;&#1086;&#1090; &#1085;&#1077;&#1090;. &#1044;&#1086;&#1073;&#1072;&#1074;&#1100;&#1090;&#1077; &#1087;&#1077;&#1088;&#1074;&#1086;&#1077; &#1092;&#1086;&#1090;&#1086; &#1087;&#1086;&#1089;&#1083;&#1077; &#1087;&#1088;&#1086;&#1094;&#1077;&#1076;&#1091;&#1088;&#1099;.</div>
-              <div class="portfolio-grid"><article v-for="work in portfolioWorks" :key="work.id" class="portfolio-card"><button class="portfolio-photo" :class="{ 'is-video': work.media_type === 'video' }" @click="openPortfolioWork(work)"><video v-if="work.media_type === 'video'" :src="`${work.video}#t=0.1`" muted playsinline preload="metadata"></video><img v-else :src="work.image" :alt="work.title" /><span v-if="work.media_type === 'video'" class="portfolio-video-badge">Видео</span></button><div class="portfolio-card-copy"><strong>{{ work.title }}</strong><p v-if="work.caption">{{ work.caption }}</p><div class="portfolio-card-stats"><span><Eye :size="14" /> {{ work.views_count }}</span><span><Heart :size="14" /> {{ work.likes_count }}</span><button class="icon-button portfolio-delete" aria-label="Удалить работу" @click="deletePortfolioWork(work)"><Trash2 :size="15" /></button></div></div></article></div>
+            <section v-if="staffActive === staffNav[8].label" class="surface management-panel works-panel">
+              <header class="works-head">
+                <div class="works-head-copy">
+                  <h2>Работы косметолога</h2>
+                  <p class="works-lead">Реальные результаты процедур: фото и видео, которые клиенты видят на сайте и в личном кабинете.</p>
+                </div>
+                <div class="works-count"><strong>{{ portfolioWorks.length }}</strong><span>работ опубликовано</span></div>
+              </header>
+              <form class="portfolio-upload" @submit.prevent="uploadPortfolioWork">
+                <div class="portfolio-upload-head">
+                  <div><h3>Добавить работу</h3><p>Загрузите одно фото или короткое видео и коротко опишите результат.</p></div>
+                  <span class="portfolio-hint">JPG, PNG, WebP до 8 МБ · MP4, WebM, MOV до 100 МБ</span>
+                </div>
+                <label class="portfolio-file">
+                  <span class="portfolio-file-icon"><Images :size="22" /></span>
+                  <span class="portfolio-file-copy"><strong>{{ portfolioFile?.name || 'Выберите фото или видео работы' }}</strong><small>Нажмите, чтобы выбрать файл на устройстве</small></span>
+                  <input type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime,video/x-m4v" required @change="selectPortfolioFile" />
+                </label>
+                <div class="portfolio-upload-fields">
+                  <label class="field-label">Название<input v-model="portfolioForm.title" maxlength="120" required placeholder="Например, результат чистки лица" /></label>
+                  <label class="field-label">Описание<textarea v-model="portfolioForm.caption" maxlength="1200" rows="3" placeholder="Коротко о процедуре и результате"></textarea></label>
+                </div>
+                <div class="portfolio-upload-actions">
+                  <button class="primary-button" :disabled="portfolioBusy"><Plus :size="16" />{{ portfolioBusy ? 'Загружаю…' : 'Опубликовать работу' }}</button>
+                  <small class="portfolio-hint">Работа сразу появится в галерее для клиентов.</small>
+                </div>
+              </form>
+              <div v-if="!portfolioWorks.length" class="works-empty">
+                <span class="works-empty-icon"><Images :size="24" /></span>
+                <strong>Работ пока нет</strong>
+                <p>Добавьте первое фото или видео после процедуры — они появятся здесь и в галерее для клиентов.</p>
+              </div>
+              <div v-else class="portfolio-grid">
+                <article v-for="work in portfolioWorks" :key="work.id" class="portfolio-card">
+                  <button type="button" class="portfolio-photo" :class="{ 'is-video': work.media_type === 'video' }" :aria-label="`Открыть работу: ${work.title}`" @click="openPortfolioWork(work)">
+                    <video v-if="work.media_type === 'video'" :src="`${work.video}#t=0.1`" muted playsinline preload="metadata"></video>
+                    <img v-else :src="work.image" :alt="work.title" />
+                    <span v-if="work.media_type === 'video'" class="portfolio-video-badge">Видео</span>
+                  </button>
+                  <div class="portfolio-card-copy">
+                    <h3>{{ work.title }}</h3>
+                    <p v-if="work.caption">{{ work.caption }}</p>
+                    <div class="portfolio-card-stats">
+                      <span><Eye :size="14" /> {{ work.views_count }} просмотров</span>
+                      <span><Heart :size="14" /> {{ work.likes_count }}</span>
+                    </div>
+                    <div class="portfolio-card-actions">
+                      <button type="button" class="quiet-action" @click="openPortfolioWork(work)">Открыть</button>
+                      <button type="button" class="quiet-action danger-action" aria-label="Удалить работу" @click="deletePortfolioWork(work)"><Trash2 :size="15" /> Удалить</button>
+                    </div>
+                  </div>
+                </article>
+              </div>
             </section>
 
             <section v-if="staffActive === staffNav[7].label" class="surface management-panel profile-panel">
@@ -365,11 +427,41 @@ const weekdays = ['Понедельник', 'Вторник', 'Среда', 'Ч�
               <article v-for="order in certificateOrders" :key="order.id" class="certificate-row"><div class="certificate-row-main"><strong>{{ Number(order.amount).toLocaleString('uk-UA') }} ₴ &#183; {{ order.recipient_name }}</strong><small>{{ order.recipient_email }} &#183; {{ new Date(order.created_at).toLocaleDateString('ru-RU') }}</small><small v-if="order.expires_at">Действует до {{ new Date(order.expires_at).toLocaleDateString('ru-RU') }}</small><small v-if="order.redeemed_at">Использован {{ new Date(order.redeemed_at).toLocaleDateString('ru-RU') }}</small><p v-if="order.message">{{ order.message }}</p></div><span class="status-pill" :class="{ waiting: order.status === 'requested' }">{{ order.status === 'redeemed' ? 'Использован' : order.status === 'issued' ? (order.is_expired ? 'Срок истёк' : 'Сертификат готов') : 'Ожидает оплаты' }}</span><button v-if="order.code" class="quiet-action" @click="copyCertificateCode(order.code)">{{ order.code }} &#183; Копировать</button></article>
             </section>
 
-            <section v-if="clientActive === clientNav[6].label" class="surface management-panel portfolio-panel">
-              <div class="section-head"><div><h2>&#1056;&#1072;&#1073;&#1086;&#1090;&#1099; &#1040;&#1085;&#1072;&#1089;&#1090;&#1072;&#1089;&#1080;&#1080;</h2></div><span class="summary-count">{{ portfolioWorks.length }} работ</span></div>
-              <p class="portfolio-intro">&#1056;&#1077;&#1072;&#1083;&#1100;&#1085;&#1099;&#1077; &#1088;&#1072;&#1073;&#1086;&#1090;&#1099; &#1080; &#1088;&#1077;&#1079;&#1091;&#1083;&#1100;&#1090;&#1072;&#1090;&#1099; &#1091;&#1093;&#1086;&#1076;&#1072;. Откройте работу, чтобы увидеть описание.</p>
-              <div v-if="!portfolioWorks.length" class="empty-appointment">&#1050;&#1086;&#1089;&#1084;&#1077;&#1090;&#1086;&#1083;&#1086;&#1075; &#1087;&#1086;&#1082;&#1072; &#1085;&#1077; &#1076;&#1086;&#1073;&#1072;&#1074;&#1080;&#1083; &#1088;&#1072;&#1073;&#1086;&#1090;&#1099;.</div>
-              <div class="portfolio-grid"><article v-for="work in portfolioWorks" :key="work.id" class="portfolio-card"><button class="portfolio-photo" :class="{ 'is-video': work.media_type === 'video' }" @click="openPortfolioWork(work)"><video v-if="work.media_type === 'video'" :src="`${work.video}#t=0.1`" muted playsinline preload="metadata"></video><img v-else :src="work.image" :alt="work.title" /><span v-if="work.media_type === 'video'" class="portfolio-video-badge">Видео</span></button><div class="portfolio-card-copy"><strong>{{ work.title }}</strong><p v-if="work.caption">{{ work.caption }}</p><div class="portfolio-card-stats"><span><Eye :size="14" /> {{ work.views_count }}</span><button class="portfolio-like" :class="{ liked: work.is_liked }" @click="togglePortfolioLike(work)"><Heart :size="15" :fill="work.is_liked ? 'currentColor' : 'none'" /> {{ work.likes_count }}</button><button class="quiet-action" @click="openPortfolioWork(work)">Подробнее</button></div></div></article></div>
+            <section v-if="clientActive === clientNav[6].label" class="surface management-panel works-panel">
+              <header class="works-head">
+                <div class="works-head-copy">
+                  <h2>Работы Анастасии</h2>
+                  <p class="works-lead">Реальные результаты ухода. Откройте работу, чтобы рассмотреть фото или видео и прочитать описание.</p>
+                </div>
+                <div class="works-count"><strong>{{ portfolioWorks.length }}</strong><span>работ в галерее</span></div>
+              </header>
+              <div v-if="!portfolioWorks.length" class="works-empty">
+                <span class="works-empty-icon"><Images :size="24" /></span>
+                <strong>Работы скоро появятся</strong>
+                <p>Косметолог ещё не добавил работы в галерею. Загляните сюда позже.</p>
+              </div>
+              <div v-else class="portfolio-grid">
+                <article v-for="work in portfolioWorks" :key="work.id" class="portfolio-card">
+                  <button type="button" class="portfolio-photo" :class="{ 'is-video': work.media_type === 'video' }" :aria-label="`Открыть работу: ${work.title}`" @click="openPortfolioWork(work)">
+                    <video v-if="work.media_type === 'video'" :src="`${work.video}#t=0.1`" muted playsinline preload="metadata"></video>
+                    <img v-else :src="work.image" :alt="work.title" />
+                    <span v-if="work.media_type === 'video'" class="portfolio-video-badge">Видео</span>
+                  </button>
+                  <div class="portfolio-card-copy">
+                    <h3>{{ work.title }}</h3>
+                    <p v-if="work.caption">{{ work.caption }}</p>
+                    <div class="portfolio-card-stats">
+                      <span><Eye :size="14" /> {{ work.views_count }}</span>
+                      <button type="button" class="portfolio-like" :class="{ liked: work.is_liked }" :aria-label="work.is_liked ? 'Убрать отметку нравится' : 'Отметить работу'" @click="togglePortfolioLike(work)">
+                        <Heart :size="15" :fill="work.is_liked ? 'currentColor' : 'none'" /> {{ work.likes_count }}
+                      </button>
+                    </div>
+                    <div class="portfolio-card-actions">
+                      <button type="button" class="primary-button compact-button" @click="openPortfolioWork(work)">Смотреть работу</button>
+                    </div>
+                  </div>
+                </article>
+              </div>
             </section>
 
             <section v-if="clientActive === clientNav[5].label" class="surface management-panel profile-panel">
@@ -402,7 +494,29 @@ const weekdays = ['Понедельник', 'Вторник', 'Среда', 'Ч�
     <footer class="page-footer"><span>© 2025 Zakolyuka</span><span>Забота о коже начинается с внимания</span><a href="mailto:hello@zakolyuka.com">hello@zakolyuka.com</a><button class="logout-link" @click="logout">Выйти</button></footer>
 
     <Transition name="modal">
-      <div v-if="portfolioPreview" class="modal-backdrop" @click.self="portfolioPreview = null"><section class="portfolio-preview" role="dialog" aria-modal="true"><button class="modal-close" aria-label="Close" @click="portfolioPreview = null"><X :size="19" /></button><video v-if="portfolioPreview.media_type === 'video'" :src="portfolioPreview.video" controls autoplay playsinline></video><img v-else :src="portfolioPreview.image" :alt="portfolioPreview.title" /><div class="portfolio-preview-copy"><h2>{{ portfolioPreview.title }}</h2><p v-if="portfolioPreview.caption">{{ portfolioPreview.caption }}</p><div class="portfolio-card-stats"><span><Eye :size="15" /> {{ portfolioPreview.views_count }}</span><button class="portfolio-like" :class="{ liked: portfolioPreview.is_liked }" @click="togglePortfolioLike(portfolioPreview)"><Heart :size="16" :fill="portfolioPreview.is_liked ? 'currentColor' : 'none'" /> {{ portfolioPreview.likes_count }}</button></div></div></section></div>
+      <div v-if="portfolioPreview" class="modal-backdrop" @click.self="portfolioPreview = null">
+        <section class="portfolio-preview" role="dialog" aria-modal="true" aria-label="Просмотр работы">
+          <button type="button" class="modal-close" aria-label="Закрыть просмотр" @click="portfolioPreview = null"><X :size="19" /></button>
+          <div class="portfolio-preview-media" :class="{ 'is-video': portfolioPreview.media_type === 'video' }">
+            <video v-if="portfolioPreview.media_type === 'video'" :src="portfolioPreview.video" controls autoplay playsinline></video>
+            <img v-else :src="portfolioPreview.image" :alt="portfolioPreview.title" />
+          </div>
+          <div class="portfolio-preview-copy">
+            <p class="portfolio-preview-type">{{ portfolioPreview.media_type === 'video' ? 'Видео работы' : 'Фото работы' }}</p>
+            <h2>{{ portfolioPreview.title }}</h2>
+            <p v-if="portfolioPreview.caption" class="portfolio-preview-caption">{{ portfolioPreview.caption }}</p>
+            <div class="portfolio-preview-footer">
+              <div class="portfolio-card-stats">
+                <span><Eye :size="15" /> {{ portfolioPreview.views_count }} просмотров</span>
+                <button type="button" class="portfolio-like" :class="{ liked: portfolioPreview.is_liked }" @click="togglePortfolioLike(portfolioPreview)">
+                  <Heart :size="16" :fill="portfolioPreview.is_liked ? 'currentColor' : 'none'" /> {{ portfolioPreview.likes_count }}
+                </button>
+              </div>
+              <button type="button" class="primary-button compact-button" @click="portfolioPreview = null">Закрыть</button>
+            </div>
+          </div>
+        </section>
+      </div>
     </Transition>
     <Transition name="toast"><div v-if="toast" class="toast-message"><Check :size="17" /> {{ toast }}</div></Transition>
     <Transition name="modal">
