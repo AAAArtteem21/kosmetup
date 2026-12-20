@@ -762,3 +762,57 @@ class ConcurrentBookingTests(TransactionTestCase):
 
         self.assertCountEqual(outcomes, ["created", "conflict"])
         self.assertEqual(Booking.objects.filter(date=self.day).count(), 1)
+
+    def test_two_concurrent_reschedules_cannot_claim_the_same_slot(self):
+        client = Client.objects.get(username="concurrent-client")
+        first = Booking.objects.create(
+            client=client,
+            service=self.service,
+            date=self.day,
+            start_time=time(10),
+            end_time=time(11),
+            total_price=Decimal("80.00"),
+            status=Booking.Status.PENDING,
+        )
+        second = Booking.objects.create(
+            client=client,
+            service=self.service,
+            date=self.day,
+            start_time=time(12),
+            end_time=time(13),
+            total_price=Decimal("80.00"),
+            status=Booking.Status.PENDING,
+        )
+        barrier = Barrier(2)
+        booking_date = self.day.isoformat()
+
+        def attempt_reschedule(booking_id):
+            close_old_connections()
+            try:
+                barrier.wait(timeout=10)
+                instance = Booking.objects.get(pk=booking_id)
+                serializer = BookingSerializer(
+                    instance=instance,
+                    data={"date": booking_date, "start_time": "14:00"},
+                    partial=True,
+                )
+                serializer.is_valid(raise_exception=True)
+                serializer.save()
+                return "updated"
+            except serializers.ValidationError:
+                return "conflict"
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            outcomes = list(executor.map(attempt_reschedule, [first.pk, second.pk]))
+
+        self.assertCountEqual(outcomes, ["updated", "conflict"])
+        self.assertEqual(
+            Booking.objects.filter(
+                date=self.day,
+                start_time=time(14),
+                end_time=time(15),
+            ).count(),
+            1,
+        )

@@ -145,6 +145,13 @@ class BookingSerializer(serializers.ModelSerializer):
         with transaction.atomic():
             booking = Booking.objects.select_for_update().get(pk=instance.pk)
 
+            # Serialize reschedules with creations and other reschedules. Locking only
+            # the edited booking allows two different bookings to be moved into the
+            # same slot concurrently.
+            Client.objects.select_for_update().get(
+                role=Client.Role.COSMETOLOGIST,
+            )
+
             if booking.status in [
                 Booking.Status.CANCELLED,
                 Booking.Status.COMPLETED,

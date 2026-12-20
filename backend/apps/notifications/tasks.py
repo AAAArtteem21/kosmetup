@@ -80,6 +80,12 @@ def send_notification(self, notification_id):
                 "attempts",
                 "last_error",
             ])
+            logger.error(
+                "Notification %s failed after %s attempts: %s",
+                notification.id,
+                notification.attempts,
+                error,
+            )
             return "Maximum retries exceeded"
 
         notification.save(update_fields=[

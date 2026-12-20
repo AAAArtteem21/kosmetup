@@ -1,10 +1,13 @@
+import logging
+
 from django.contrib import admin
 from django.urls import path, include
 from django.conf import settings
+from django.db import DatabaseError, connection
 from django.http import Http404, JsonResponse
 from django.views.decorators.http import require_GET
 from django.views.static import serve as serve_static_file
-from rest_framework.permissions import AllowAny
+from rest_framework.permissions import BasePermission, IsAuthenticated
 from drf_spectacular.views import (
     SpectacularAPIView,
     SpectacularRedocView,
@@ -17,6 +20,8 @@ from rest_framework_simplejwt.views import (
 )
 
 from apps.users.views import (
+    AccountDataExportView,
+    AccountDeleteView,
     LogoutView,
     MeView,
     PasswordChangeView,
@@ -31,6 +36,9 @@ from apps.users.views import (
 )
 
 
+logger = logging.getLogger(__name__)
+
+
 def serve_media_file(request, path):
     if not settings.DEBUG and not settings.SERVE_MEDIA_FILES:
         raise Http404
@@ -39,25 +47,47 @@ def serve_media_file(request, path):
 
 @require_GET
 def health(request):
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1")
+            cursor.fetchone()
+    except DatabaseError:
+        logger.exception("Database health check failed")
+        return JsonResponse({"status": "unavailable"}, status=503)
     return JsonResponse({"status": "ok"})
 
 
+class ApiDocsPermission(BasePermission):
+    def has_permission(self, request, view):
+        if getattr(settings, "PUBLIC_API_DOCS", False):
+            return True
+        return IsAuthenticated().has_permission(request, view)
+
+
+docs_permission_classes = [ApiDocsPermission]
+
 urlpatterns = [
-    path("admin/", admin.site.urls),
+    path(f"{settings.ADMIN_URL}/", admin.site.urls),
     path("api/health/", health, name="health"),
     path(
         "api/schema/",
-        SpectacularAPIView.as_view(permission_classes=[AllowAny]),
+        SpectacularAPIView.as_view(permission_classes=docs_permission_classes),
         name="schema",
     ),
     path(
         "api/docs/",
-        SpectacularSwaggerView.as_view(url_name="schema", permission_classes=[AllowAny]),
+        SpectacularSwaggerView.as_view(
+            url_name="schema",
+            permission_classes=docs_permission_classes,
+        ),
         name="swagger-ui",
     ),
     path(
         "api/redoc/",
-        SpectacularRedocView.as_view(url_name="schema", permission_classes=[AllowAny]),
+        SpectacularRedocView.as_view(
+            url_name="schema",
+            permission_classes=docs_permission_classes,
+        ),
         name="redoc",
     ),
     path("api/auth/register/", RegisterView.as_view(), name="register"),
@@ -66,6 +96,8 @@ urlpatterns = [
     path("api/auth/token/verify/", TokenVerifyView.as_view(), name="token_verify"),
     path("api/auth/logout/", LogoutView.as_view(), name="logout"),
     path("api/auth/me/", MeView.as_view(), name="me"),
+    path("api/auth/account/", AccountDeleteView.as_view(), name="account_delete"),
+    path("api/auth/export/", AccountDataExportView.as_view(), name="account_export"),
     path("api/auth/password/change/", PasswordChangeView.as_view(), name="password_change"),
     path("api/auth/password/reset/", PasswordResetRequestView.as_view(), name="password_reset"),
     path("api/auth/password/reset/confirm/", PasswordResetConfirmView.as_view(), name="password_reset_confirm"),

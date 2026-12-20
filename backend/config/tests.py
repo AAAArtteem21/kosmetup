@@ -7,6 +7,7 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 
 
+@override_settings(PUBLIC_API_DOCS=True)
 class OpenApiEndpointTests(APITestCase):
     def test_schema_includes_project_api_routes(self):
         response = self.client.get(reverse("schema"))
@@ -57,7 +58,10 @@ class ProductionMediaServingTests(APITestCase):
 
 
 class RenderCorsTests(APITestCase):
-    @override_settings(CORS_ALLOWED_ORIGINS=["https://site.example.onrender.com"])
+    @override_settings(
+        CORS_ALLOWED_ORIGINS=["https://site.example.onrender.com"],
+        PUBLIC_API_DOCS=True,
+    )
     def test_static_site_origin_can_make_api_requests(self):
         response = self.client.options(
             "/api/schema/",

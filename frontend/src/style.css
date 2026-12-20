@@ -257,6 +257,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .schedule-row.is-inactive strong { text-decoration: line-through; }
 .profile-button { width: 100%; border: 0; background: transparent; text-align: left; }
 .password-section, .portfolio-panel, .profile-panel { margin-top: 18px; }
+.account-privacy-copy { max-width: 620px; margin: 0 0 12px; color: var(--muted); font-size: 12px; line-height: 1.55; }
+.account-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .password-form { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; align-items: end; gap: 10px; }
 .subheading { margin: 20px 0 8px; font-family: 'Instrument Serif', Georgia, serif; font-size: 22px; font-weight: 400; }
 .password-section .subheading { margin-top: 0; }

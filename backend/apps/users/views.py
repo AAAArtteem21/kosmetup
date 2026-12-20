@@ -6,6 +6,8 @@ from django.contrib.auth.tokens import default_token_generator
 from django.core import signing
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.mail import send_mail
+from django.db import transaction
+import uuid
 from django.utils import timezone
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
@@ -252,6 +254,108 @@ class ResendVerificationView(APIView):
             send_verification_email(request.user)
             return Response({"detail": "Письмо для подтверждения отправлено."})
         return Response({"detail": "Электронная почта уже подтверждена."})
+
+class AccountDataExportView(APIView):
+    permission_classes = (IsAuthenticated,)
+
+    @extend_schema(responses={200: {"type": "object"}})
+    def get(self, request):
+        from apps.bookings.models import Booking, WaitlistEntry
+        from apps.bookings.serializers import BookingSerializer, WaitlistEntrySerializer
+        from apps.gift_certificates.models import GiftCertificateOrder
+        from apps.notifications.models import Notification
+
+        user = request.user
+        bookings = Booking.objects.filter(client=user).select_related("service")
+        notifications = Notification.objects.filter(recipient=user)
+        certificate_orders = GiftCertificateOrder.objects.filter(buyer=user)
+        waitlist_entries = WaitlistEntry.objects.filter(client=user).select_related("service")
+
+        return Response({
+            "exported_at": timezone.now().isoformat(),
+            "profile": ClientSerializer(user).data,
+            "bookings": BookingSerializer(
+                bookings,
+                many=True,
+                context={"request": request},
+            ).data,
+            "notifications": [
+                {
+                    "id": str(notification.id),
+                    "notification_type": notification.notification_type,
+                    "status": notification.status,
+                    "message": notification.message,
+                    "is_read": notification.is_read,
+                    "created_at": notification.created_at.isoformat(),
+                    "sent_at": notification.sent_at.isoformat() if notification.sent_at else None,
+                }
+                for notification in notifications
+            ],
+            "gift_certificate_orders": [
+                {
+                    "id": str(order.id),
+                    "amount": str(order.amount),
+                    "status": order.status,
+                    "recipient_name": order.recipient_name,
+                    "recipient_email": order.recipient_email,
+                    "message": order.message,
+                    "code": order.code,
+                    "expires_at": order.expires_at.isoformat() if order.expires_at else None,
+                    "redeemed_at": order.redeemed_at.isoformat() if order.redeemed_at else None,
+                    "created_at": order.created_at.isoformat(),
+                    "issued_at": order.issued_at.isoformat() if order.issued_at else None,
+                }
+                for order in certificate_orders
+            ],
+            "waitlist_entries": WaitlistEntrySerializer(waitlist_entries, many=True).data,
+        })
+
+
+class AccountDeleteView(APIView):
+    permission_classes = (IsAuthenticated,)
+
+    @extend_schema(
+        request={"application/json": {"type": "object", "properties": {"password": {"type": "string"}}}},
+        responses={204: None},
+    )
+    def delete(self, request):
+        password = request.data.get("password")
+        if not isinstance(password, str) or not password:
+            raise ValidationError({"password": "Введите пароль для удаления аккаунта."})
+        if not request.user.check_password(password):
+            raise ValidationError({"password": "Неверный пароль."})
+        if request.user.role == Client.Role.COSMETOLOGIST:
+            raise ValidationError({
+                "detail": "Аккаунт косметолога нельзя удалить через API."
+            })
+
+        from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
+        from apps.bookings.models import Booking, WaitlistEntry
+        from apps.notifications.models import Notification
+
+        with transaction.atomic():
+            user = Client.objects.select_for_update().get(pk=request.user.pk)
+            Booking.objects.filter(
+                client=user,
+                status__in=[Booking.Status.PENDING, Booking.Status.CONFIRMED],
+            ).update(status=Booking.Status.CANCELLED, updated_at=timezone.now())
+            WaitlistEntry.objects.filter(client=user).delete()
+            Notification.objects.filter(recipient=user).delete()
+            user.liked_portfolio_works.clear()
+            for outstanding_token in OutstandingToken.objects.filter(user=user):
+                BlacklistedToken.objects.get_or_create(token=outstanding_token)
+            suffix = uuid.uuid4().hex
+            user.username = f"deleted-{suffix[:16]}"
+            user.email = f"deleted-{suffix}@deleted.invalid"
+            user.first_name = ""
+            user.last_name = ""
+            user.care_notes = ""
+            user.telegram_chat_id = ""
+            user.is_active = False
+            user.set_unusable_password()
+            user.save()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
 
 class ThrottledTokenObtainPairView(TokenObtainPairView):
     throttle_classes = (ScopedRateThrottle,)

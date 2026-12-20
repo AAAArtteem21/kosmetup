@@ -167,6 +167,10 @@ export function useZakolyuka() {
   const passwordBusy = ref(false)
   const passwordError = ref('')
   const passwordSuccess = ref('')
+  const deleteAccountOpen = ref(false)
+  const deleteAccountPassword = ref('')
+  const deleteAccountBusy = ref(false)
+  const deleteAccountError = ref('')
   const studioInfo = ref({
     name: 'Zakolyuka', address: '', phone: '', email: '', instagram: '', telegram: '',
     working_hours: '', map_url: '', telegram_bot_username: '',
@@ -927,6 +931,68 @@ export function useZakolyuka() {
     }
   }
 
+  async function exportAccountData() {
+    try {
+      const data = await apiRequest('/auth/export/')
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `zakolyuka-data-${localDate()}.json`
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 0)
+      showToast('Данные профиля скачаны')
+    } catch (error) {
+      showToast(error.message || 'Не удалось экспортировать данные')
+    }
+  }
+
+  function openDeleteAccount() {
+    deleteAccountError.value = ''
+    deleteAccountPassword.value = ''
+    deleteAccountOpen.value = true
+  }
+
+  function closeDeleteAccount() {
+    deleteAccountOpen.value = false
+    deleteAccountPassword.value = ''
+    deleteAccountError.value = ''
+  }
+
+  async function confirmDeleteAccount() {
+    if (deleteAccountBusy.value) return
+    if (!deleteAccountPassword.value) {
+      deleteAccountError.value = 'Введите пароль для подтверждения.'
+      return
+    }
+    deleteAccountBusy.value = true
+    deleteAccountError.value = ''
+    try {
+      await apiRequest('/auth/account/', {
+        method: 'DELETE',
+        body: JSON.stringify({ password: deleteAccountPassword.value }),
+      })
+      clearTokens()
+      user.value = null
+      services.value = []
+      bookings.value = []
+      notifications.value = []
+      certificateOrders.value = []
+      portfolioWorks.value = []
+      profileForm.value = { email: '', first_name: '', last_name: '', care_notes: '', telegram_chat_id: '' }
+      deleteAccountOpen.value = false
+      deleteAccountPassword.value = ''
+      showToast('Аккаунт удалён')
+      window.location.assign('/')
+    } catch (error) {
+      deleteAccountError.value = error.message || 'Не удалось удалить аккаунт'
+    } finally {
+      deleteAccountBusy.value = false
+    }
+  }
+
   function openBookingDetails(booking) {
     const service = services.value.find((item) => item.id === booking.service)
     bookingDetail.value = {
@@ -1291,6 +1357,8 @@ export function useZakolyuka() {
     resetConfirmMode, resetUid, resetToken, newPassword, newPasswordConfirm, resetConfirmBusy,
     resetConfirmError, resetConfirmDone, submitForgotPassword, submitPasswordResetConfirm,
     passwordForm, passwordBusy, passwordError, passwordSuccess, submitPasswordChange, resendVerificationEmail,
+    deleteAccountOpen, deleteAccountPassword, deleteAccountBusy, deleteAccountError,
+    exportAccountData, openDeleteAccount, closeDeleteAccount, confirmDeleteAccount,
     studioInfo, landingServices, landingPortfolio, loadPublicLanding, redeemCode, redeemBusy, redeemCertificate,
   }
 }

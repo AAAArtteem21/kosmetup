@@ -1,0 +1,16 @@
+{
+  "$schema": "https://railway.com/railway.schema.json",
+  "build": {
+    "builder": "DOCKERFILE",
+    "dockerfilePath": "backend/Dockerfile",
+    "watchPatterns": [
+      "backend/**",
+      "railway/beat.json"
+    ]
+  },
+  "deploy": {
+    "numReplicas": 1,
+    "startCommand": "celery -A config beat --loglevel=info",
+    "restartPolicyType": "ALWAYS"
+  }
+}

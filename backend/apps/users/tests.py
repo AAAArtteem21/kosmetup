@@ -1,4 +1,6 @@
 import re
+from datetime import date, time, timedelta
+from decimal import Decimal
 from io import StringIO
 import tempfile
 from types import SimpleNamespace
@@ -9,7 +11,7 @@ from django.core import mail
 from django.core.cache import cache
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.db import IntegrityError
+from django.db import IntegrityError, OperationalError
 from django.urls import reverse
 from django.test import TestCase, override_settings
 from rest_framework import status
@@ -18,7 +20,7 @@ from rest_framework.test import APITestCase
 from .admin import ClientAdmin
 from .models import Client
 from .views import make_email_verification_token
-from apps.bookings.models import Booking
+from apps.bookings.models import Booking, WaitlistEntry
 from apps.gift_certificates.models import GiftCertificateOrder
 from apps.notifications.models import Notification
 from apps.portfolio.models import PortfolioWork
@@ -436,3 +438,197 @@ class SeedDemoCommandTests(TestCase):
             )
             demo_client.refresh_from_db()
             self.assertTrue(demo_client.check_password(DEMO_PASSWORD))
+
+
+class HealthAndDocsTests(APITestCase):
+    def test_health_checks_database_connection(self):
+        ok = self.client.get(reverse("health"))
+        self.assertEqual(ok.status_code, status.HTTP_200_OK)
+        self.assertEqual(ok.json(), {"status": "ok"})
+
+        with patch("config.urls.connection.cursor", side_effect=OperationalError("database is down")):
+            failed = self.client.get(reverse("health"))
+        self.assertEqual(failed.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+        self.assertEqual(failed.json(), {"status": "unavailable"})
+
+    def test_api_docs_are_private_in_production_but_can_be_opened(self):
+        with override_settings(PUBLIC_API_DOCS=False):
+            anonymous = self.client.get(reverse("schema"))
+        self.assertIn(anonymous.status_code, (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN))
+
+        user = Client.objects.create_user(
+            username="docs-reader",
+            email="docs-reader@example.com",
+            password="Strong-Password-932!xyz",
+        )
+        self.client.force_authenticate(user)
+        with override_settings(PUBLIC_API_DOCS=False):
+            authenticated = self.client.get(reverse("schema"))
+        self.assertEqual(authenticated.status_code, status.HTTP_200_OK)
+
+        self.client.force_authenticate(None)
+        with override_settings(PUBLIC_API_DOCS=True):
+            public = self.client.get(reverse("schema"))
+        self.assertEqual(public.status_code, status.HTTP_200_OK)
+
+
+class AccountPrivacyTests(APITestCase):
+    password = "Strong-Password-932!xyz"
+
+    def setUp(self):
+        cache.clear()
+        self.user = Client.objects.create_user(
+            username="privacy-client",
+            email="privacy-client@example.com",
+            password=self.password,
+            first_name="Private",
+            last_name="Person",
+            care_notes="Allergy note",
+            telegram_chat_id="12345",
+        )
+        self.other = Client.objects.create_user(
+            username="privacy-other",
+            email="privacy-other@example.com",
+            password=self.password,
+        )
+        self.service = Service.objects.create(
+            name="Privacy service",
+            description="",
+            price_min=Decimal("50.00"),
+            price_max=Decimal("50.00"),
+            duration_minutes=60,
+        )
+        self.booking = Booking.objects.create(
+            client=self.user,
+            service=self.service,
+            date=date.today() + timedelta(days=2),
+            start_time=time(10),
+            end_time=time(11),
+            total_price=Decimal("50.00"),
+            contact_method=Booking.ContactMethod.TELEGRAM,
+            contact_value="@privacy",
+        )
+        self.other_booking = Booking.objects.create(
+            client=self.other,
+            service=self.service,
+            date=date.today() + timedelta(days=3),
+            start_time=time(12),
+            end_time=time(13),
+            total_price=Decimal("50.00"),
+            contact_method=Booking.ContactMethod.TELEGRAM,
+            contact_value="@other",
+        )
+        Notification.objects.create(
+            recipient=self.user,
+            booking=self.booking,
+            notification_type=Notification.NotificationType.BOOKING_CREATED,
+            message="My notification",
+        )
+        Notification.objects.create(
+            recipient=self.other,
+            booking=self.other_booking,
+            notification_type=Notification.NotificationType.BOOKING_CREATED,
+            message="Other notification",
+        )
+        WaitlistEntry.objects.create(
+            client=self.user,
+            service=self.service,
+            date=date.today() + timedelta(days=4),
+        )
+        WaitlistEntry.objects.create(
+            client=self.other,
+            service=self.service,
+            date=date.today() + timedelta(days=4),
+        )
+
+    def test_export_returns_only_authenticated_users_data(self):
+        self.assertIn(
+            self.client.get(reverse("account_export")).status_code,
+            (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
+        )
+        self.client.force_authenticate(self.user)
+        response = self.client.get(reverse("account_export"))
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["profile"]["username"], "privacy-client")
+        self.assertEqual(
+            [booking["id"] for booking in response.data["bookings"]],
+            [str(self.booking.id)],
+        )
+        self.assertEqual(
+            [notification["message"] for notification in response.data["notifications"]],
+            ["My notification"],
+        )
+        self.assertEqual(len(response.data["waitlist_entries"]), 1)
+        self.assertEqual(response.data["waitlist_entries"][0]["service_name"], "Privacy service")
+
+    def test_delete_requires_password_and_rejects_cosmetologist_accounts(self):
+        url = reverse("account_delete")
+        self.client.force_authenticate(self.user)
+        missing = self.client.delete(url, {}, format="json")
+        self.assertEqual(missing.status_code, status.HTTP_400_BAD_REQUEST)
+        wrong = self.client.delete(url, {"password": "not-the-password"}, format="json")
+        self.assertEqual(wrong.status_code, status.HTTP_400_BAD_REQUEST)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.is_active)
+
+        cosmetologist = Client.objects.create_user(
+            username="privacy-pro",
+            email="privacy-pro@example.com",
+            password=self.password,
+            role=Client.Role.COSMETOLOGIST,
+        )
+        self.client.force_authenticate(cosmetologist)
+        denied = self.client.delete(url, {"password": self.password}, format="json")
+        self.assertEqual(denied.status_code, status.HTTP_400_BAD_REQUEST)
+        cosmetologist.refresh_from_db()
+        self.assertTrue(cosmetologist.is_active)
+
+    def test_client_can_delete_account_and_personal_data_is_anonymized(self):
+        tokens = self.client.post(
+            reverse("token_obtain_pair"),
+            {"username": self.user.username, "password": self.password},
+            format="json",
+        ).data
+        work = PortfolioWork.objects.create(title="Liked work")
+        work.liked_by.add(self.user)
+        from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken
+
+        self.client.force_authenticate(self.user)
+        response = self.client.delete(
+            reverse("account_delete"),
+            {"password": self.password},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+
+        self.user.refresh_from_db()
+        self.assertFalse(self.user.is_active)
+        self.assertTrue(self.user.username.startswith("deleted-"))
+        self.assertTrue(self.user.email.endswith("@deleted.invalid"))
+        self.assertEqual(self.user.first_name, "")
+        self.assertEqual(self.user.last_name, "")
+        self.assertEqual(self.user.care_notes, "")
+        self.assertEqual(self.user.telegram_chat_id, "")
+        self.assertFalse(self.user.check_password(self.password))
+        self.booking.refresh_from_db()
+        self.assertEqual(self.booking.status, Booking.Status.CANCELLED)
+        self.other_booking.refresh_from_db()
+        self.assertEqual(self.other_booking.status, Booking.Status.PENDING)
+        self.assertFalse(WaitlistEntry.objects.filter(client=self.user).exists())
+        self.assertFalse(Notification.objects.filter(recipient=self.user).exists())
+        self.assertEqual(work.liked_by.count(), 0)
+        self.assertTrue(
+            BlacklistedToken.objects.filter(token__user_id=self.user.pk).exists()
+        )
+
+        self.client.force_authenticate(None)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {tokens['access']}")
+        me = self.client.get(reverse("me"))
+        self.assertEqual(me.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.client.credentials()
+        login = self.client.post(
+            reverse("token_obtain_pair"),
+            {"username": "privacy-client", "password": self.password},
+            format="json",
+        )
+        self.assertEqual(login.status_code, status.HTTP_401_UNAUTHORIZED)

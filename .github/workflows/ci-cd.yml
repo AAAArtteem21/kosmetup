@@ -67,6 +67,14 @@ jobs:
       - name: Install dependencies
         run: python -m pip install -r backend/requirements-test.txt
 
+      - name: Audit backend dependencies
+        run: |
+          python -m pip install pip-audit
+          pip-audit -r backend/requirements.txt
+
+      - name: Validate Railway service configs
+        run: python -c "import glob, json; [json.load(open(path, encoding='utf-8')) for path in glob.glob('railway/*.json')]"
+
       - name: Check Django configuration
         working-directory: backend
         run: python manage.py check
@@ -110,6 +118,11 @@ jobs:
       - name: Build frontend
         working-directory: frontend
         run: npm run build
+
+      - name: Verify Railway static routing files
+        run: |
+          test -f frontend/dist/_redirects
+          test -f frontend/dist/_headers
 
   container:
     name: Build and publish container

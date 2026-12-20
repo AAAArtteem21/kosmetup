@@ -25,8 +25,13 @@ ALLOWED_HOSTS = [
     if host.strip()
 ]
 render_hostname = os.environ.get("RENDER_EXTERNAL_HOSTNAME", "").strip()
-if render_hostname and render_hostname not in ALLOWED_HOSTS:
-    ALLOWED_HOSTS.append(render_hostname)
+railway_hostnames = {
+    os.environ.get("RAILWAY_PUBLIC_DOMAIN", "").strip(),
+    os.environ.get("RAILWAY_PRIVATE_DOMAIN", "").strip(),
+}
+for host in {render_hostname, *railway_hostnames}:
+    if host and host not in ALLOWED_HOSTS:
+        ALLOWED_HOSTS.append(host)
 
 
 def parse_origins(value):
@@ -47,7 +52,7 @@ if FRONTEND_HOST:
         CORS_ALLOWED_ORIGINS.append(frontend_origin)
 
 CSRF_TRUSTED_ORIGINS = parse_origins(env("CSRF_TRUSTED_ORIGINS", default=""))
-for host in (render_hostname, FRONTEND_HOST):
+for host in (render_hostname, *railway_hostnames, FRONTEND_HOST):
     if host:
         trusted_origin = normalize_origin(host)
         if trusted_origin not in CSRF_TRUSTED_ORIGINS:
@@ -57,9 +62,24 @@ SECURE_SSL_REDIRECT = env.bool("SECURE_SSL_REDIRECT", default=False)
 SESSION_COOKIE_SECURE = SECURE_SSL_REDIRECT
 CSRF_COOKIE_SECURE = SECURE_SSL_REDIRECT
 SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_REFERRER_POLICY = "strict-origin-when-cross-origin"
+SECURE_CROSS_ORIGIN_OPENER_POLICY = "same-origin"
 X_FRAME_OPTIONS = "DENY"
-if os.environ.get("RENDER"):
+SECURE_HSTS_SECONDS = env.int("SECURE_HSTS_SECONDS", default=0)
+SECURE_HSTS_INCLUDE_SUBDOMAINS = env.bool(
+    "SECURE_HSTS_INCLUDE_SUBDOMAINS",
+    default=SECURE_HSTS_SECONDS > 0,
+)
+SECURE_HSTS_PRELOAD = env.bool("SECURE_HSTS_PRELOAD", default=False)
+is_railway = any(
+    os.environ.get(name)
+    for name in ("RAILWAY_ENVIRONMENT", "RAILWAY_ENVIRONMENT_ID", "RAILWAY_PROJECT_ID", "RAILWAY_SERVICE_ID")
+)
+if env.bool("TRUST_PROXY_SSL_HEADER", default=bool(os.environ.get("RENDER") or is_railway)):
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+
+PUBLIC_API_DOCS = env.bool("PUBLIC_API_DOCS", default=DEBUG)
+ADMIN_URL = env("ADMIN_URL", default="admin").strip("/") or "admin"
 
 
 INSTALLED_APPS = [
@@ -214,6 +234,10 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 MEDIA_URL = "/media/"
 MEDIA_ROOT = Path(env("MEDIA_ROOT", default=str(BASE_DIR / "media")))
 SERVE_MEDIA_FILES = env.bool("SERVE_MEDIA_FILES", default=DEBUG)
+AWS_S3_ENDPOINT_URL = (
+    env("AWS_S3_ENDPOINT_URL", default="").strip()
+    or env("AWS_ENDPOINT_URL", default="").strip()
+)
 if env("AWS_STORAGE_BUCKET_NAME", default=""):
     STORAGES = {
         "default": {
@@ -221,7 +245,8 @@ if env("AWS_STORAGE_BUCKET_NAME", default=""):
             "OPTIONS": {
                 "bucket_name": env("AWS_STORAGE_BUCKET_NAME"),
                 "region_name": env("AWS_S3_REGION_NAME", default=""),
-                "endpoint_url": env("AWS_S3_ENDPOINT_URL", default="") or None,
+                "endpoint_url": AWS_S3_ENDPOINT_URL or None,
+                "custom_domain": env("AWS_S3_CUSTOM_DOMAIN", default="").strip() or None,
                 "default_acl": env("AWS_DEFAULT_ACL", default="public-read"),
                 "querystring_auth": env.bool("AWS_QUERYSTRING_AUTH", default=False),
                 "file_overwrite": False,
@@ -253,15 +278,22 @@ EMAIL_USE_TLS = env.bool("EMAIL_USE_TLS", default=False)
 EMAIL_USE_SSL = env.bool("EMAIL_USE_SSL", default=False)
 DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", default="hello@zakolyuka.com")
 
-REDIS_HOST = env("REDIS_HOST", default="localhost")
-REDIS_PORT = env.int("REDIS_PORT", default=6379)
+REDIS_URL = env("REDIS_URL", default="").strip()
+if REDIS_URL:
+    default_celery_broker_url = REDIS_URL
+    default_celery_result_backend = REDIS_URL
+else:
+    REDIS_HOST = env("REDIS_HOST", default="localhost")
+    REDIS_PORT = env.int("REDIS_PORT", default=6379)
+    default_celery_broker_url = f"redis://{REDIS_HOST}:{REDIS_PORT}/0"
+    default_celery_result_backend = f"redis://{REDIS_HOST}:{REDIS_PORT}/1"
 CELERY_BROKER_URL = env(
     "CELERY_BROKER_URL",
-    default=f"redis://{REDIS_HOST}:{REDIS_PORT}/0",
+    default=default_celery_broker_url,
 )
 CELERY_RESULT_BACKEND = env(
     "CELERY_RESULT_BACKEND",
-    default=f"redis://{REDIS_HOST}:{REDIS_PORT}/1",
+    default=default_celery_result_backend,
 )
 CELERY_TASK_ALWAYS_EAGER = env.bool("CELERY_TASK_ALWAYS_EAGER", default=False)
 CELERY_TASK_EAGER_PROPAGATES = env.bool("CELERY_TASK_EAGER_PROPAGATES", default=False)
@@ -298,3 +330,22 @@ LOGGING = {
         "level": env("LOG_LEVEL", default="INFO"),
     },
 }
+
+SENTRY_DSN = env("SENTRY_DSN", default="").strip()
+if SENTRY_DSN:
+    try:
+        import sentry_sdk
+        from sentry_sdk.integrations.celery import CeleryIntegration
+        from sentry_sdk.integrations.django import DjangoIntegration
+    except ImportError:  # pragma: no cover - optional observability dependency
+        import logging
+
+        logging.getLogger(__name__).warning("SENTRY_DSN is set but sentry-sdk is not installed.")
+    else:
+        sentry_sdk.init(
+            dsn=SENTRY_DSN,
+            environment=env("SENTRY_ENVIRONMENT", default=env("RAILWAY_ENVIRONMENT_NAME", default="production")),
+            integrations=[DjangoIntegration(), CeleryIntegration()],
+            traces_sample_rate=env.float("SENTRY_TRACES_SAMPLE_RATE", default=0.0),
+            send_default_pii=False,
+        )

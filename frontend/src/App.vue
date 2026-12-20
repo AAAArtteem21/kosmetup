@@ -49,6 +49,8 @@ const {
   resetConfirmMode, resetUid, resetToken, newPassword, newPasswordConfirm, resetConfirmBusy,
   resetConfirmError, resetConfirmDone, submitForgotPassword, submitPasswordResetConfirm,
   passwordForm, passwordBusy, passwordError, passwordSuccess, submitPasswordChange, resendVerificationEmail,
+  deleteAccountOpen, deleteAccountPassword, deleteAccountBusy, deleteAccountError,
+  exportAccountData, openDeleteAccount, closeDeleteAccount, confirmDeleteAccount,
   studioInfo, landingServices, landingPortfolio, redeemCode, redeemBusy, redeemCertificate,
 } = useZakolyuka()
 const previewingClient = computed(() => Boolean(clientPreview?.value))
@@ -469,6 +471,22 @@ const weekdays = ['Понедельник', 'Вторник', 'Среда', 'Ч�
               <div v-if="user && !user.email_verified" class="verify-notice"><div><strong>Подтвердите электронную почту</strong><p>Мы отправили ссылку на {{ user.email }}. Подтверждение нужно для надёжной доставки уведомлений и рекомендаций.</p></div><button type="button" class="quiet-action" @click="resendVerificationEmail">Отправить ещё раз</button></div>
               <form class="profile-form" @submit.prevent="saveProfile"><label class="field-label">Имя<input v-model="profileForm.first_name" autocomplete="given-name" /></label><label class="field-label">Фамилия<input v-model="profileForm.last_name" autocomplete="family-name" /></label><label class="field-label full-field">Электронная почта<input v-model="profileForm.email" type="email" required autocomplete="email" /></label><label class="field-label">Логин<input :value="user.username" disabled /></label><label class="field-label full-field">Telegram chat ID<input v-model.trim="profileForm.telegram_chat_id" maxlength="64" autocomplete="off" placeholder="Например, 123456789" /><small>Необязательно. На этот чат будут дублироваться уведомления о записях, если настроен Telegram-бот студии.</small></label><label class="field-label full-field">Важные особенности и пожелания<textarea v-model="profileForm.care_notes" rows="4" maxlength="2000" placeholder="Аллергии, беременность, чувствительная кожа, страх игл или вида крови"></textarea><small>Поле необязательно. Это увидит только косметолог.</small></label><button class="primary-button compact-button">Сохранить профиль</button></form>
               <section class="password-section"><div class="section-head"><div><h3>Смена пароля</h3></div></div><form class="password-form" @submit.prevent="submitPasswordChange"><label class="field-label">Текущий пароль<input v-model="passwordForm.old_password" type="password" autocomplete="current-password" required /></label><label class="field-label">Новый пароль<input v-model="passwordForm.new_password" type="password" autocomplete="new-password" required minlength="8" /></label><label class="field-label">Повторите новый пароль<input v-model="passwordForm.confirm_password" type="password" autocomplete="new-password" required minlength="8" /></label><button class="primary-button compact-button" :disabled="passwordBusy">{{ passwordBusy ? 'Сохраняем…' : 'Изменить пароль' }}</button></form><p v-if="passwordError" class="form-error">{{ passwordError }}</p><p v-if="passwordSuccess" class="form-success">{{ passwordSuccess }}</p></section>
+              <section class="password-section account-privacy-section">
+                <div class="section-head"><div><h3>Мои данные</h3></div></div>
+                <p class="account-privacy-copy">Можно скачать копию данных профиля и записей в JSON или удалить аккаунт. При удалении активные записи отменяются, а личные данные обезличиваются.</p>
+                <div class="account-actions">
+                  <button type="button" class="quiet-action" @click="exportAccountData">Скачать мои данные</button>
+                  <button type="button" class="quiet-action danger-action" @click="openDeleteAccount">Удалить аккаунт</button>
+                </div>
+                <form v-if="deleteAccountOpen" class="password-form" @submit.prevent="confirmDeleteAccount">
+                  <label class="field-label">Подтвердите пароль, чтобы удалить аккаунт<input v-model="deleteAccountPassword" type="password" autocomplete="current-password" required /></label>
+                  <p v-if="deleteAccountError" class="form-error">{{ deleteAccountError }}</p>
+                  <div class="account-actions">
+                    <button type="submit" class="primary-button compact-button" :disabled="deleteAccountBusy">{{ deleteAccountBusy ? 'Удаляем…' : 'Удалить аккаунт' }}</button>
+                    <button type="button" class="quiet-action" :disabled="deleteAccountBusy" @click="closeDeleteAccount">Отмена</button>
+                  </div>
+                </form>
+              </section>
             </section>
 
             <div v-if="clientActive === clientNav[0].label || clientActive === clientNav[3].label" class="client-bottom-grid" :class="{ 'notifications-only': clientActive === clientNav[3].label }">

@@ -7,6 +7,8 @@ Zakolyuka — сайт и система управления записями �
 ```text
 backend/       Django, DRF, Celery и тесты
 frontend/      Vue 3, Vite и интерфейс Zakolyuka
+railway/       конфигурация сервисов Railway (API, worker, beat)
+scripts/       резервное копирование и восстановление БД/медиа
 .github/       CI/CD workflow
 compose.yaml   локальный стек приложения
 ```
@@ -45,13 +47,13 @@ python manage.py runserver
 
 Для локальной разработки укажите `DB_ENGINE=django.db.backends.sqlite3` и `DB_NAME=db.sqlite3` в корневом `.env`, либо запустите PostgreSQL и Redis через Compose. Django загружает настройки из корневого `.env`.
 
-API доступно на `/api/`; проверка доступности backend — `GET /api/health/` (возвращает `{"status":"ok"}`); OpenAPI схема — `/api/schema/`, Swagger UI — `/api/docs/`, ReDoc — `/api/redoc/`; Django admin — `/admin/`.
+API доступно на `/api/`; проверка доступности backend — `GET /api/health/` (проверяет подключение к БД и возвращает `{"status":"ok"}` или `503`); OpenAPI схема — `/api/schema/`, Swagger UI — `/api/docs/`, ReDoc — `/api/redoc/`. В production документация API закрыта авторизацией, пока явно не включён `PUBLIC_API_DOCS=True`. Django admin — `/admin/` (путь можно изменить через `ADMIN_URL`).
 
 Django admin содержит списки клиентов, записей, услуг, расписания, портфолио, расходов, листа ожидания, сертификатов и уведомлений. Для ежедневного управления записями и расписанием также доступен кабинет косметолога `/staff`.
 
 ### Переменные окружения
 
-Основные параметры задаются в корневом `.env` (пример — `.env.example`). `FRONTEND_URL` используется в ссылках подтверждения email и сброса пароля, поэтому в production укажите публичный адрес frontend. Контакты студии для публичной страницы настраиваются через `STUDIO_*`; `TELEGRAM_BOT_TOKEN` включает дублирование уведомлений в Telegram для клиентов с заполненным `telegram_chat_id`. Правила отмены и сертификатов задают `CANCELLATION_HOURS_BEFORE` и `GIFT_CERTIFICATE_VALID_DAYS`, сроки ссылок — `PASSWORD_RESET_TIMEOUT` и `EMAIL_VERIFICATION_MAX_AGE`, лимиты запросов — `THROTTLE_ANON`, `THROTTLE_USER`, `THROTTLE_AUTH`. Для S3-совместимого хранилища изображений задайте `AWS_STORAGE_BUCKET_NAME` и при необходимости `AWS_S3_REGION_NAME`, `AWS_S3_ENDPOINT_URL`, `AWS_DEFAULT_ACL`, `AWS_QUERYSTRING_AUTH`; иначе файлы хранятся в `MEDIA_ROOT`.
+Основные параметры задаются в корневом `.env` (пример — `.env.example`). `FRONTEND_URL` используется в ссылках подтверждения email и сброса пароля, поэтому в production укажите публичный адрес frontend. Контакты студии для публичной страницы настраиваются через `STUDIO_*`; `TELEGRAM_BOT_TOKEN` включает дублирование уведомлений в Telegram для клиентов с заполненным `telegram_chat_id`. Правила отмены и сертификатов задают `CANCELLATION_HOURS_BEFORE` и `GIFT_CERTIFICATE_VALID_DAYS`, сроки ссылок — `PASSWORD_RESET_TIMEOUT` и `EMAIL_VERIFICATION_MAX_AGE`, лимиты запросов — `THROTTLE_ANON`, `THROTTLE_USER`, `THROTTLE_AUTH`. Для S3-совместимого хранилища изображений задайте `AWS_STORAGE_BUCKET_NAME` и при необходимости `AWS_S3_REGION_NAME`, `AWS_S3_ENDPOINT_URL` (или `AWS_ENDPOINT_URL`), `AWS_S3_CUSTOM_DOMAIN`, `AWS_DEFAULT_ACL`, `AWS_QUERYSTRING_AUTH`; иначе файлы хранятся в `MEDIA_ROOT`. Для Railway также поддерживаются `RAILWAY_PUBLIC_DOMAIN` (автоматически добавляется в `ALLOWED_HOSTS`), `REDIS_URL`, `TRUST_PROXY_SSL_HEADER`, `SECURE_HSTS_SECONDS` и `SENTRY_DSN`.
 
 ## Docker Compose
 
@@ -69,9 +71,78 @@ docker compose exec web python manage.py createsuperuser
 
 Остановить сервисы, сохранив данные PostgreSQL: `docker compose down`. Логи: `docker compose logs -f frontend web worker beat`.
 
+## Деплой в Railway
+
+Проект рассчитан на Railway: backend, Celery worker и Celery beat запускаются как отдельные сервисы из одного Docker-образа, frontend — как Railway Website (статика на CDN), PostgreSQL и Redis — как managed-сервисы Railway.
+
+### Сервисы
+
+Создайте проект из GitHub-репозитория и добавьте сервисы:
+
+| Сервис | Как создать | Railway Config File | Примечание |
+|---|---|---|---|
+| `api` | GitHub repo, Dockerfile | `/railway/api.json` | публичный домен, pre-deploy `migrate` |
+| `worker` | GitHub repo, Dockerfile | `/railway/worker.json` | без публичного домена |
+| `beat` | GitHub repo, Dockerfile | `/railway/beat.json` | ровно 1 реплика, без публичного домена |
+| `frontend` | Railway Website | не требуется | Root Directory: `frontend`, build: `npm ci && npm run build`, output: `dist` |
+| `Postgres` | Railway PostgreSQL | — | переменная `DATABASE_URL` |
+| `Redis` | Railway Redis | — | переменная `REDIS_URL` |
+
+Для backend-сервисов не задавайте Root Directory: Dockerfile `backend/Dockerfile` собирается из корня репозитория и копирует `backend/`. Файл конфигурации указывается в настройках сервиса как абсолютный путь от корня репозитория, потому что в монорепозитории Railway не применяет Root Directory к пути config-файла. В `api` укажите Target Port `8000` (или задайте `PORT=8000`).
+
+Для `frontend` Railway Website автоматически делает SPA-fallback; дополнительно в `frontend/dist` попадают `_redirects` (маршруты `/staff` и `/reset-password` при перезагрузке) и `_headers` (CSP и защитные заголовки).
+
+### Переменные окружения
+
+Общие переменные для `api`, `worker` и `beat` (значения Railway-ссылок подставьте через UI Variables):
+
+```env
+SECRET_KEY=<сгенерируйте длинный случайный секрет>
+DEBUG=false
+SECURE_SSL_REDIRECT=true
+SECURE_HSTS_SECONDS=31536000
+SECURE_HSTS_INCLUDE_SUBDOMAINS=true
+TRUST_PROXY_SSL_HEADER=true
+DATABASE_URL=${{Postgres.DATABASE_URL}}
+REDIS_URL=${{Redis.REDIS_URL}}
+FRONTEND_HOST=<домен frontend без https://>
+FRONTEND_URL=https://<домен frontend>
+PUBLIC_API_DOCS=false
+ADMIN_URL=<нестандартный путь админки, необязательно>
+SERVE_MEDIA_FILES=false
+EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend
+EMAIL_HOST=<smtp host>
+EMAIL_PORT=587
+EMAIL_HOST_USER=<smtp user>
+EMAIL_HOST_PASSWORD=<smtp password>
+EMAIL_USE_TLS=true
+EMAIL_USE_SSL=false
+DEFAULT_FROM_EMAIL=<адрес отправителя>
+SENTRY_DSN=<DSN проекта Sentry, необязательно>
+```
+
+`RAILWAY_PUBLIC_DOMAIN` добавляется в `ALLOWED_HOSTS` автоматически, а `FRONTEND_HOST` — в `CORS_ALLOWED_ORIGINS` и `CSRF_TRUSTED_ORIGINS`. Для frontend при сборке задайте `VITE_API_HOST=<домен api без https://>`.
+
+Контейнеры Railway эфемерны, поэтому медиафайлы лучше хранить в S3-совместимом bucket (Railway Bucket, Cloudflare R2, AWS S3): задайте `AWS_STORAGE_BUCKET_NAME`, `AWS_S3_REGION_NAME`, `AWS_S3_ENDPOINT_URL`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_DEFAULT_ACL=public-read`, `AWS_QUERYSTRING_AUTH=False` и оставьте `SERVE_MEDIA_FILES=false`. Если нужен локальный volume, подключите его к `api` в `/app/media` и включите `SERVE_MEDIA_FILES=true`, но для видео до 100 МБ это менее надёжно. При своём домене API не забудьте добавить его в `connect-src` в `frontend/public/_headers`.
+
+### Резервное копирование
+
+Скрипты лежат в `scripts/`:
+
+```bash
+# Дамп PostgreSQL (custom format), медиа при наличии MEDIA_ROOT и загрузка в S3
+DATABASE_URL="postgresql://..." BACKUP_S3_BUCKET="zakolyuka-backups" \
+  BACKUP_S3_PREFIX="production" MEDIA_ROOT="/app/media" ./scripts/backup.sh
+
+# Восстановление с обязательным подтверждением
+DATABASE_URL="postgresql://..." ./scripts/restore.sh --confirm backups/zakolyuka-db-20260101T020000Z.dump
+```
+
+Для запуска нужны `pg_dump`/`pg_restore` (клиент PostgreSQL 17) и `aws` CLI при загрузке в S3. Запускайте backup по расписанию (Railway Cron или GitHub Actions) с хранением 14–30 дней, включите versioning/lifecycle для bucket с медиа и минимум раз в месяц проверяйте восстановление на отдельной базе. Для локального `MEDIA_ROOT` архив медиа восстанавливается командой `tar -C "$(dirname "$MEDIA_ROOT")" -xzf backups/zakolyuka-media-*.tar.gz`.
+
 ## Проверки и CI/CD
 
-GitHub Actions проверяет конфигурацию Django, миграции и backend-тесты с PostgreSQL/Redis, требует не менее 85% покрытия backend-кода, проверяет frontend-зависимости через `npm audit`, запускает frontend-тесты и собирает Vue production bundle. После успешных проверок workflow собирает Docker-образ; push в `main` и теги `v*` публикуют его в GitHub Container Registry. Workflow не выполняет деплой на VPS.
+GitHub Actions проверяет конфигурацию Django, валидность JSON-конфигов Railway, миграции и backend-тесты с PostgreSQL/Redis, требует не менее 85% покрытия backend-кода, проверяет backend-зависимости через `pip-audit`, frontend-зависимости через `npm audit`, запускает frontend-тесты и собирает Vue production bundle. После успешных проверок workflow собирает Docker-образ; push в `main` и теги `v*` публикуют его в GitHub Container Registry. Деплой выполняет Railway из подключённого GitHub-репозитория.
 
 Backend-тесты и проверка покрытия локально запускаются из `backend/`:
 
