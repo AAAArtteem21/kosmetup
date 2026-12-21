@@ -1,7 +1,10 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { apiRequest, clearTokens, hasSession, logout as revokeSession, signIn, signUp } from './api'
 import { aftercareTemplates, studioPhotos } from './data'
+import { locale, t } from './i18n'
 import { PRICE_NOTE_FALLBACK, formatBookingPrice, formatPriceRange, formatServicePrice } from './pricing'
+
+const intlLocale = () => (locale.value === 'uk' ? 'uk-UA' : 'ru-RU')
 
 const imageSet = [studioPhotos.facial, studioPhotos.peel, studioPhotos.care, studioPhotos.massage]
 const statusLabels = {
@@ -27,15 +30,25 @@ function currentWeekRange() {
 }
 
 function displayDate(value) {
-  return new Date(`${value}T12:00:00`).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })
+  return new Date(`${value}T12:00:00`).toLocaleDateString(intlLocale(), { day: 'numeric', month: 'long' })
 }
 
 function formatNotificationDate(value) {
-  return new Date(value).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+  return new Date(value).toLocaleString(intlLocale(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 }
 
 function resultList(value) {
   return Array.isArray(value) ? value : (value?.results || [])
+}
+
+const LANDING_FIELDS = [
+  'name', 'address', 'phone', 'email', 'instagram', 'telegram', 'working_hours', 'map_url',
+  'hero_title', 'hero_subtitle', 'services_title', 'services_empty_text',
+  'works_title', 'works_lead', 'payment_note',
+]
+
+function emptyLandingForm(info = {}) {
+  return Object.fromEntries(LANDING_FIELDS.map((field) => [field, info[field] || '']))
 }
 
 export { PRICE_NOTE_FALLBACK, formatBookingPrice, formatPriceRange, formatServicePrice }
@@ -48,7 +61,7 @@ export function mapService(item, index) {
     title: item.name,
     description: item.description,
     contraindications: item.contraindications || '',
-    duration: `${item.duration_minutes} мин`,
+    duration: `${item.duration_minutes} ${t('мин')}`,
     durationMinutes: item.duration_minutes,
     price: priceMin,
     priceMin,
@@ -174,7 +187,11 @@ export function useZakolyuka() {
   const studioInfo = ref({
     name: 'Zakolyuka', address: '', phone: '', email: '', instagram: '', telegram: '',
     working_hours: '', map_url: '', telegram_bot_username: '',
+    hero_title: '', hero_subtitle: '', services_title: '', services_empty_text: '',
+    works_title: '', works_lead: '', payment_note: '',
   })
+  const landingForm = ref(emptyLandingForm())
+  const landingBusy = ref(false)
   const landingServices = ref([])
   const landingPortfolio = ref([])
   const redeemCode = ref('')
@@ -203,18 +220,18 @@ export function useZakolyuka() {
   ))
   const selectedService = computed(() => services.value.find((service) => service.id === selectedServiceId.value) || null)
   const unread = computed(() => notifications.value.filter((item) => !item.is_read).length)
-  const userName = computed(() => user.value?.first_name || user.value?.username || 'Гость')
+  const userName = computed(() => user.value?.first_name || user.value?.username || t('Гость'))
   const userInitial = computed(() => (userName.value.trim()[0] || 'Z').toLocaleUpperCase('ru-RU'))
-  const staffTitle = computed(() => `Добрый день, ${userName.value}`)
-  const todayLabel = computed(() => new Date().toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' }))
+  const staffTitle = computed(() => t('Добрый день, {name}', { name: userName.value }))
+  const todayLabel = computed(() => new Date().toLocaleDateString(intlLocale(), { weekday: 'long', day: 'numeric', month: 'long' }))
   const mappedBookings = computed(() => bookings.value.map((booking) => {
     const service = services.value.find((item) => item.id === booking.service)
     return {
       ...booking,
-      serviceName: service?.title || 'Услуга',
-      clientName: booking.client_name || 'Клиент',
+      serviceName: service?.title || t('Услуга'),
+      clientName: booking.client_name || t('Клиент'),
       dateLabel: displayDate(booking.date),
-      statusLabel: statusLabels[booking.status] || booking.status,
+      statusLabel: statusLabels[booking.status] ? t(statusLabels[booking.status]) : booking.status,
       timeLabel: (booking.start_time || '').slice(0, 5),
     }
   }))
@@ -243,7 +260,7 @@ export function useZakolyuka() {
     for (const booking of bookings.value) {
       const item = byClient.get(booking.client) || {
         id: booking.client,
-        name: booking.client_name || 'Клиент',
+        name: booking.client_name || t('Клиент'),
         email: booking.client_email || '',
         careNotes: booking.client_care_notes || '',
         visits: 0,
@@ -252,7 +269,7 @@ export function useZakolyuka() {
         contact: '',
       }
       item.visits += 1
-      item.history.push({ ...booking, dateLabel: displayDate(booking.date), serviceName: services.value.find((service) => service.id === booking.service)?.title || 'Услуга' })
+      item.history.push({ ...booking, dateLabel: displayDate(booking.date), serviceName: services.value.find((service) => service.id === booking.service)?.title || t('Услуга') })
       if (booking.date > item.lastVisit) item.lastVisit = booking.date
       if (!item.careNotes && booking.client_care_notes) item.careNotes = booking.client_care_notes
       if (!item.contact && booking.contact_value) item.contact = `${booking.contact_method === 'instagram' ? 'Instagram' : 'Telegram'}: ${booking.contact_value}`
@@ -388,7 +405,7 @@ export function useZakolyuka() {
         portfolioWorks.value = resultList(portfolioData)
       }
     } catch (error) {
-      pageError.value = error.message || 'Не удалось загрузить данные. Попробуйте обновить страницу.'
+      pageError.value = error.message || t('Не удалось загрузить данные. Попробуйте обновить страницу.')
       if (error.status === 401) {
         clearTokens()
         user.value = null
@@ -412,7 +429,7 @@ export function useZakolyuka() {
     } catch (error) {
       if (requestId !== availabilityRequestId) return
       availableSlots.value = []
-      pageError.value = error.message || 'Не удалось загрузить свободное время.'
+      pageError.value = error.message || t('Не удалось загрузить свободное время.')
     } finally {
       if (requestId === availabilityRequestId) availabilityLoading.value = false
     }
@@ -426,6 +443,9 @@ export function useZakolyuka() {
     ])
     if (studioResult.status === 'fulfilled' && studioResult.value) {
       studioInfo.value = { ...studioInfo.value, ...studioResult.value }
+      if (isStaff && user.value?.role === 'cosmetologist') {
+        landingForm.value = emptyLandingForm(studioInfo.value)
+      }
     }
     if (serviceResult.status === 'fulfilled') {
       landingServices.value = resultList(serviceResult.value).map(mapService)
@@ -435,11 +455,29 @@ export function useZakolyuka() {
     }
   }
 
+  async function saveLanding() {
+    if (landingBusy.value) return
+    landingBusy.value = true
+    try {
+      const updated = await apiRequest('/studio/', {
+        method: 'PATCH',
+        body: JSON.stringify(landingForm.value),
+      })
+      studioInfo.value = { ...studioInfo.value, ...updated }
+      landingForm.value = emptyLandingForm(studioInfo.value)
+      showToast(t('Оформление сайта сохранено'))
+    } catch (error) {
+      showToast(error.message || t('Не удалось сохранить оформление сайта'))
+    } finally {
+      landingBusy.value = false
+    }
+  }
+
   async function submitAuth() {
     authBusy.value = true
     authError.value = ''
     if (registerMode.value && !consentAccepted.value) {
-      authError.value = 'Подтвердите согласие на обработку персональных данных.'
+      authError.value = t('Подтвердите согласие на обработку персональных данных.')
       authBusy.value = false
       return
     }
@@ -453,14 +491,14 @@ export function useZakolyuka() {
           last_name: lastName.value,
           consent_accepted: consentAccepted.value,
         })
-        showToast('Аккаунт создан. Мы отправили письмо для подтверждения email.')
+        showToast(t('Аккаунт создан. Мы отправили письмо для подтверждения email.'))
       } else {
         user.value = await signIn(username.value, password.value)
       }
       profileForm.value = { email: user.value.email || '', first_name: user.value.first_name || '', last_name: user.value.last_name || '', care_notes: user.value.care_notes || '', telegram_chat_id: user.value.telegram_chat_id || '' }
-      if (routeForRole(user.value.role)) await loadDashboard()
+      if (routeForRole(user.value.role)) await Promise.all([loadDashboard(), loadPublicLanding()])
     } catch (error) {
-      authError.value = error.message || 'Не удалось войти. Проверьте логин и пароль.'
+      authError.value = error.message || t('Не удалось войти. Проверьте логин и пароль.')
     } finally {
       authBusy.value = false
     }
@@ -476,9 +514,9 @@ export function useZakolyuka() {
         method: 'POST',
         body: JSON.stringify({ email: resetEmail.value.trim() }),
       }, false)
-      resetMessage.value = result?.detail || 'Если аккаунт с таким email существует, письмо с инструкциями отправлено.'
+      resetMessage.value = result?.detail || t('Если аккаунт с таким email существует, письмо с инструкциями отправлено.')
     } catch (error) {
-      resetError.value = error.message || 'Не удалось отправить письмо для восстановления пароля.'
+      resetError.value = error.message || t('Не удалось отправить письмо для восстановления пароля.')
     } finally {
       resetBusy.value = false
     }
@@ -488,7 +526,7 @@ export function useZakolyuka() {
     if (resetConfirmBusy.value) return
     resetConfirmError.value = ''
     if (newPassword.value !== newPasswordConfirm.value) {
-      resetConfirmError.value = 'Пароли не совпадают.'
+      resetConfirmError.value = t('Пароли не совпадают.')
       return
     }
     resetConfirmBusy.value = true
@@ -504,9 +542,9 @@ export function useZakolyuka() {
       resetConfirmDone.value = true
       newPassword.value = ''
       newPasswordConfirm.value = ''
-      showToast(result?.detail || 'Пароль обновлён.')
+      showToast(result?.detail || t('Пароль обновлён.'))
     } catch (error) {
-      resetConfirmError.value = error.message || 'Ссылка восстановления недействительна или истекла.'
+      resetConfirmError.value = error.message || t('Ссылка восстановления недействительна или истекла.')
     } finally {
       resetConfirmBusy.value = false
     }
@@ -517,7 +555,7 @@ export function useZakolyuka() {
     passwordError.value = ''
     passwordSuccess.value = ''
     if (passwordForm.value.new_password !== passwordForm.value.confirm_password) {
-      passwordError.value = 'Новые пароли не совпадают.'
+      passwordError.value = t('Новые пароли не совпадают.')
       return
     }
     passwordBusy.value = true
@@ -530,10 +568,10 @@ export function useZakolyuka() {
         }),
       })
       passwordForm.value = { old_password: '', new_password: '', confirm_password: '' }
-      passwordSuccess.value = result?.detail || 'Пароль изменён.'
+      passwordSuccess.value = result?.detail || t('Пароль изменён.')
       showToast(passwordSuccess.value)
     } catch (error) {
-      passwordError.value = error.message || 'Не удалось изменить пароль.'
+      passwordError.value = error.message || t('Не удалось изменить пароль.')
     } finally {
       passwordBusy.value = false
     }
@@ -542,9 +580,9 @@ export function useZakolyuka() {
   async function resendVerificationEmail() {
     try {
       const result = await apiRequest('/auth/resend-verification/', { method: 'POST' })
-      showToast(result?.detail || 'Письмо для подтверждения отправлено.')
+      showToast(result?.detail || t('Письмо для подтверждения отправлено.'))
     } catch (error) {
-      showToast(error.message || 'Не удалось отправить письмо.')
+      showToast(error.message || t('Не удалось отправить письмо.'))
     }
   }
 
@@ -557,6 +595,7 @@ export function useZakolyuka() {
     certificateOrders.value = []
     portfolioWorks.value = []
     profileForm.value = { email: '', first_name: '', last_name: '', care_notes: '', telegram_chat_id: '' }
+    landingForm.value = emptyLandingForm()
     clientPreview.value = false
     if (isStaff) window.location.assign('/')
   }
@@ -564,7 +603,7 @@ export function useZakolyuka() {
   async function book() {
     if (bookingBusy.value) return
     if (!selectedService.value || !selectedTime.value || !bookingContactValue.value.trim()) {
-      showToast("\u0412\u044b\u0431\u0435\u0440\u0438\u0442\u0435 \u0443\u0441\u043b\u0443\u0433\u0443, \u0432\u0440\u0435\u043c\u044f \u0438 \u0443\u043a\u0430\u0436\u0438\u0442\u0435 Instagram \u0438\u043b\u0438 Telegram")
+      showToast(t("Выберите услугу, время и укажите Instagram или Telegram"))
       return
     }
     bookingBusy.value = true
@@ -580,11 +619,11 @@ export function useZakolyuka() {
       bookingOpen.value = false
       bookingContactValue.value = ''
       await loadDashboard()
-      showToast("\u0417\u0430\u044f\u0432\u043a\u0430 \u043d\u0430 \u0437\u0430\u043f\u0438\u0441\u044c \u043e\u0442\u043f\u0440\u0430\u0432\u043b\u0435\u043d\u0430")
+      showToast(t("Заявка на запись отправлена"))
     } catch (error) {
       const message = error.status === 409 || /conflict|overlap|already|занят|пересека/i.test(error.message || '')
-        ? 'Это время уже заняли. Выберите другой свободный слот.'
-        : (error.message || "\u041d\u0435 \u0443\u0434\u0430\u043b\u043e\u0441\u044c \u0441\u043e\u0437\u0434\u0430\u0442\u044c \u0437\u0430\u043f\u0438\u0441\u044c")
+        ? t('Это время уже заняли. Выберите другой свободный слот.')
+        : (error.message || t("Не удалось создать запись"))
       showToast(message)
       await loadAvailability()
     } finally {
@@ -597,9 +636,9 @@ export function useZakolyuka() {
     try {
       await apiRequest(`/bookings/bookings/${id}/cancel/`, { method: 'POST' })
       await loadDashboard()
-      showToast('Запись отменена')
+      showToast(t('Запись отменена'))
     } catch (error) {
-      showToast(error.message || 'Не удалось отменить запись')
+      showToast(error.message || t('Не удалось отменить запись'))
     }
   }
 
@@ -607,9 +646,9 @@ export function useZakolyuka() {
     try {
       await apiRequest(`/bookings/bookings/${id}/confirm/`, { method: 'POST' })
       await loadDashboard()
-      showToast('Запись подтверждена')
+      showToast(t('Запись подтверждена'))
     } catch (error) {
-      showToast(error.message || 'Не удалось подтвердить запись')
+      showToast(error.message || t('Не удалось подтвердить запись'))
     }
   }
 
@@ -617,9 +656,9 @@ export function useZakolyuka() {
     try {
       await apiRequest(`/bookings/bookings/${id}/complete/`, { method: 'POST' })
       await loadDashboard()
-      showToast('Визит завершён. Внесите полученную сумму и расходы в разделе «Записи».')
+      showToast(t('Визит завершён. Внесите полученную сумму и расходы в разделе «Записи».'))
     } catch (error) {
-      showToast(error.message || 'Не удалось обновить статус')
+      showToast(error.message || t('Не удалось обновить статус'))
     }
   }
 
@@ -627,9 +666,9 @@ export function useZakolyuka() {
     try {
       await apiRequest(`/bookings/bookings/${id}/client_confirm/`, { method: 'POST' })
       await loadDashboard()
-      showToast('Вы подтвердили визит')
+      showToast(t('Вы подтвердили визит'))
     } catch (error) {
-      showToast(error.message || 'Не удалось подтвердить визит')
+      showToast(error.message || t('Не удалось подтвердить визит'))
     }
   }
 
@@ -637,9 +676,9 @@ export function useZakolyuka() {
     try {
       await apiRequest(`/bookings/bookings/${id}/request_reschedule/`, { method: 'POST' })
       await loadDashboard()
-      showToast('Запрос на перенос отправлен косметологу')
+      showToast(t('Запрос на перенос отправлен косметологу'))
     } catch (error) {
-      showToast(error.message || 'Не удалось запросить перенос')
+      showToast(error.message || t('Не удалось запросить перенос'))
     }
   }
 
@@ -647,9 +686,9 @@ export function useZakolyuka() {
     try {
       await apiRequest(`/bookings/bookings/${id}/resolve_reschedule/`, { method: 'POST' })
       await loadDashboard()
-      showToast('Запрос отмечен обработанным')
+      showToast(t('Запрос отмечен обработанным'))
     } catch (error) {
-      showToast(error.message || 'Не удалось обновить запрос')
+      showToast(error.message || t('Не удалось обновить запрос'))
     }
   }
 
@@ -662,9 +701,9 @@ export function useZakolyuka() {
       })
       bookingDetail.value = { ...bookingDetail.value, ...updated }
       await loadDashboard()
-      showToast('Визит перенесён, клиенту отправлено уведомление')
+      showToast(t('Визит перенесён, клиенту отправлено уведомление'))
     } catch (error) {
-      showToast(error.message || 'Не удалось перенести визит')
+      showToast(error.message || t('Не удалось перенести визит'))
     }
   }
 
@@ -681,10 +720,10 @@ export function useZakolyuka() {
         }),
       })
       bookingDetail.value = { ...bookingDetail.value, ...updated }
-      showToast('Заметки и рекомендации сохранены')
+      showToast(t('Заметки и рекомендации сохранены'))
       await loadDashboard()
     } catch (error) {
-      showToast(error.message || 'Не удалось сохранить заметки')
+      showToast(error.message || t('Не удалось сохранить заметки'))
     } finally {
       visitNotesBusy.value = false
     }
@@ -693,7 +732,7 @@ export function useZakolyuka() {
   function applyAftercareTemplate() {
     const template = aftercareTemplates.find((item) => item.label === selectedAftercareTemplate.value)
     if (template && bookingDetail.value) {
-      bookingDetail.value.aftercare_instructions = template.text
+      bookingDetail.value.aftercare_instructions = t(template.text)
     }
   }
 
@@ -713,9 +752,9 @@ export function useZakolyuka() {
         method: 'POST',
       })
       await loadDashboard()
-      showToast('Рекомендации отправлены клиенту по электронной почте')
+      showToast(t('Рекомендации отправлены клиенту по электронной почте'))
     } catch (error) {
-      showToast(error.message || 'Не удалось отправить рекомендации')
+      showToast(error.message || t('Не удалось отправить рекомендации'))
     } finally {
       visitNotesBusy.value = false
     }
@@ -739,9 +778,9 @@ export function useZakolyuka() {
       link.download = `zakolyuka-${scheduleExportRange.value.from}-${scheduleExportRange.value.to}.csv`
       link.click()
       window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-      showToast('Расписание выгружено в CSV')
+      showToast(t('Расписание выгружено в CSV'))
     } catch (error) {
-      showToast(error.message || 'Не удалось выгрузить расписание')
+      showToast(error.message || t('Не удалось выгрузить расписание'))
     } finally {
       scheduleExportBusy.value = false
     }
@@ -753,9 +792,9 @@ export function useZakolyuka() {
       await apiRequest('/bookings/expenses/', { method: 'POST', body: JSON.stringify(payload) })
       expenseForm.value = { date: localDate(), amount: '', category: 'materials', description: '' }
       await Promise.all([loadAnalytics(), loadOverviewRevenue()])
-      showToast('Расход добавлен, прибыль пересчитана')
+      showToast(t('Расход добавлен, прибыль пересчитана'))
     } catch (error) {
-      showToast(error.message || 'Не удалось добавить расход')
+      showToast(error.message || t('Не удалось добавить расход'))
     }
   }
 
@@ -763,9 +802,9 @@ export function useZakolyuka() {
     try {
       await apiRequest(`/bookings/expenses/${id}/`, { method: 'DELETE' })
       await Promise.all([loadAnalytics(), loadOverviewRevenue()])
-      showToast('Расход удалён')
+      showToast(t('Расход удалён'))
     } catch (error) {
-      showToast(error.message || 'Не удалось удалить расход')
+      showToast(error.message || t('Не удалось удалить расход'))
     }
   }
 
@@ -777,10 +816,10 @@ export function useZakolyuka() {
         body: JSON.stringify({ service: selectedServiceId.value, date: selectedDate.value }),
       })
       waitlistJoined.value = true
-      showToast('Добавили в лист ожидания. Сообщим, если время освободится.')
+      showToast(t('Добавили в лист ожидания. Сообщим, если время освободится.'))
     } catch (error) {
       if (/unique|already|уже/i.test(error.message || '')) waitlistJoined.value = true
-      showToast(waitlistJoined.value ? 'Вы уже в листе ожидания на эту дату' : (error.message || 'Не удалось добавить в лист ожидания'))
+      showToast(waitlistJoined.value ? t('Вы уже в листе ожидания на эту дату') : (error.message || t('Не удалось добавить в лист ожидания')))
     }
   }
 
@@ -802,7 +841,7 @@ export function useZakolyuka() {
       'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Zakolyuka//Appointments//RU', 'CALSCALE:GREGORIAN',
       'BEGIN:VEVENT', `UID:${booking.id}@zakolyuka`, `DTSTAMP:${new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z')}`,
       `DTSTART:${start}`, `DTEND:${end}`, `SUMMARY:${escapeIcs(`Zakolyuka — ${booking.serviceName}`)}`,
-      `DESCRIPTION:${escapeIcs('Визит к косметологу Анастасии. Запорожье.')}`, 'LOCATION:Запорожье', 'END:VEVENT', 'END:VCALENDAR',
+      `DESCRIPTION:${escapeIcs(t('Визит к косметологу Анастасии. Запорожье.'))}`, t('LOCATION:Запорожье'), 'END:VEVENT', 'END:VCALENDAR',
     ].join('\r\n')
     const url = URL.createObjectURL(new Blob([content], { type: 'text/calendar;charset=utf-8' }))
     const link = document.createElement('a')
@@ -818,7 +857,7 @@ export function useZakolyuka() {
       const item = notifications.value.find((notification) => notification.id === id)
       if (item) item.is_read = true
     } catch (error) {
-      showToast(error.message || 'Не удалось обновить уведомление')
+      showToast(error.message || t('Не удалось обновить уведомление'))
     }
   }
 
@@ -826,9 +865,9 @@ export function useZakolyuka() {
     try {
       await apiRequest('/notifications/notification/mark_all_read/', { method: 'POST' })
       for (const item of notifications.value) item.is_read = true
-      showToast('Уведомления прочитаны')
+      showToast(t('Уведомления прочитаны'))
     } catch (error) {
-      showToast(error.message || 'Не удалось отметить уведомления прочитанными')
+      showToast(error.message || t('Не удалось отметить уведомления прочитанными'))
     }
   }
 
@@ -842,17 +881,17 @@ export function useZakolyuka() {
 
   async function uploadPortfolioWork() {
     if (!portfolioForm.value.title.trim() || !portfolioFile.value) {
-      showToast("Добавьте фото или видео и название работы")
+      showToast(t("Добавьте фото или видео и название работы"))
       return
     }
     const file = portfolioFile.value
     const isVideo = isPortfolioVideoFile(file)
     if (isVideo && file.size > 100 * 1024 * 1024) {
-      showToast("Видео должно быть меньше 100 МБ")
+      showToast(t("Видео должно быть меньше 100 МБ"))
       return
     }
     if (!isVideo && file.size > 8 * 1024 * 1024) {
-      showToast("Фото должно быть меньше 8 МБ")
+      showToast(t("Фото должно быть меньше 8 МБ"))
       return
     }
     const formData = new FormData()
@@ -865,14 +904,14 @@ export function useZakolyuka() {
       portfolioForm.value = { title: '', caption: '' }
       portfolioFile.value = null
       await loadDashboard()
-      showToast(isVideo ? 'Видео опубликовано' : 'Работа опубликована')
+      showToast(isVideo ? t('Видео опубликовано') : t('Работа опубликована'))
     } catch (error) {
-      showToast(error.message || 'Не удалось загрузить работу')
+      showToast(error.message || t('Не удалось загрузить работу'))
     } finally { portfolioBusy.value = false }
   }
 
   async function deletePortfolioWork(work) {
-    if (!window.confirm("\u0423\u0434\u0430\u043b\u0438\u0442\u044c \u044d\u0442\u0443 \u0440\u0430\u0431\u043e\u0442\u0443?")) return
+    if (!window.confirm(t("Удалить эту работу?"))) return
     try {
       await apiRequest(`/portfolio/works/${work.id}/`, { method: 'DELETE' })
       portfolioPreview.value = null
@@ -924,10 +963,10 @@ export function useZakolyuka() {
         email_verified: emailChanged ? false : user.value?.email_verified,
       }
       showToast(emailChanged
-        ? 'Профиль сохранён. Подтвердите новый email по ссылке из письма.'
-        : 'Профиль сохранён')
+        ? t('Профиль сохранён. Подтвердите новый email по ссылке из письма.')
+        : t('Профиль сохранён'))
     } catch (error) {
-      showToast(error.message || 'Не удалось сохранить профиль')
+      showToast(error.message || t('Не удалось сохранить профиль'))
     }
   }
 
@@ -943,9 +982,9 @@ export function useZakolyuka() {
       link.click()
       link.remove()
       setTimeout(() => URL.revokeObjectURL(url), 0)
-      showToast('Данные профиля скачаны')
+      showToast(t('Данные профиля скачаны'))
     } catch (error) {
-      showToast(error.message || 'Не удалось экспортировать данные')
+      showToast(error.message || t('Не удалось экспортировать данные'))
     }
   }
 
@@ -964,7 +1003,7 @@ export function useZakolyuka() {
   async function confirmDeleteAccount() {
     if (deleteAccountBusy.value) return
     if (!deleteAccountPassword.value) {
-      deleteAccountError.value = 'Введите пароль для подтверждения.'
+      deleteAccountError.value = t('Введите пароль для подтверждения.')
       return
     }
     deleteAccountBusy.value = true
@@ -984,10 +1023,10 @@ export function useZakolyuka() {
       profileForm.value = { email: '', first_name: '', last_name: '', care_notes: '', telegram_chat_id: '' }
       deleteAccountOpen.value = false
       deleteAccountPassword.value = ''
-      showToast('Аккаунт удалён')
+      showToast(t('Аккаунт удалён'))
       window.location.assign('/')
     } catch (error) {
-      deleteAccountError.value = error.message || 'Не удалось удалить аккаунт'
+      deleteAccountError.value = error.message || t('Не удалось удалить аккаунт')
     } finally {
       deleteAccountBusy.value = false
     }
@@ -1021,11 +1060,11 @@ export function useZakolyuka() {
       payload.amount_spent = Number(financialForm.value.amount_spent)
     }
     if (!Object.keys(payload).length) {
-      showToast('Укажите полученную сумму или расходы по визиту')
+      showToast(t('Укажите полученную сумму или расходы по визиту'))
       return
     }
     if (Object.values(payload).some((value) => !Number.isFinite(value) || value < 0)) {
-      showToast('Суммы не могут быть отрицательными')
+      showToast(t('Суммы не могут быть отрицательными'))
       return
     }
     financialsBusy.value = true
@@ -1040,9 +1079,9 @@ export function useZakolyuka() {
         amount_spent: updated.amount_spent ?? '',
       }
       await loadDashboard()
-      showToast(`Финансы визита сохранены. Прибыль: ${Number(updated.profit || 0).toLocaleString('ru-RU')} ₴`)
+      showToast(t('Финансы визита сохранены. Прибыль: {amount} ₴', { amount: Number(updated.profit || 0).toLocaleString(intlLocale()) }))
     } catch (error) {
-      showToast(error.message || 'Не удалось сохранить финансы визита')
+      showToast(error.message || t('Не удалось сохранить финансы визита'))
     } finally {
       financialsBusy.value = false
     }
@@ -1065,7 +1104,7 @@ export function useZakolyuka() {
   async function redeemCertificate() {
     if (!bookingDetail.value || redeemBusy.value) return
     if (!redeemCode.value.trim()) {
-      showToast('Введите код сертификата')
+      showToast(t('Введите код сертификата'))
       return
     }
     redeemBusy.value = true
@@ -1082,9 +1121,9 @@ export function useZakolyuka() {
       }
       redeemCode.value = ''
       await loadDashboard()
-      showToast(`Сертификат применён: ${Number(result.booking?.certificate_amount || 0).toLocaleString('ru-RU')} ₴`)
+      showToast(t('Сертификат применён: {amount} ₴', { amount: Number(result.booking?.certificate_amount || 0).toLocaleString(intlLocale()) }))
     } catch (error) {
-      showToast(error.message || 'Не удалось применить сертификат')
+      showToast(error.message || t('Не удалось применить сертификат'))
     } finally {
       redeemBusy.value = false
     }
@@ -1112,9 +1151,9 @@ export function useZakolyuka() {
       })
       giftCertificateOpen.value = false
       await loadDashboard()
-      showToast("\u0417\u0430\u044f\u0432\u043a\u0430 \u043e\u0442\u043f\u0440\u0430\u0432\u043b\u0435\u043d\u0430. \u041c\u044b \u0441\u0432\u044f\u0436\u0435\u043c\u0441\u044f \u0434\u043b\u044f \u043f\u043e\u0434\u0442\u0432\u0435\u0440\u0436\u0434\u0435\u043d\u0438\u044f \u043e\u043f\u043b\u0430\u0442\u044b")
+      showToast(t("Заявка отправлена. Мы свяжемся для подтверждения оплаты"))
     } catch (error) {
-      showToast(error.message || "\u041d\u0435 \u0443\u0434\u0430\u043b\u043e\u0441\u044c \u043e\u0444\u043e\u0440\u043c\u0438\u0442\u044c \u0437\u0430\u044f\u0432\u043a\u0443")
+      showToast(error.message || t("Не удалось оформить заявку"))
     } finally {
       giftCertificateBusy.value = false
     }
@@ -1124,16 +1163,16 @@ export function useZakolyuka() {
     try {
       await apiRequest(`/gift-certificates/certificates/${id}/issue/`, { method: 'POST' })
       await loadDashboard()
-      showToast("\u0421\u0435\u0440\u0442\u0438\u0444\u0438\u043a\u0430\u0442 \u0432\u044b\u0434\u0430\u043d")
+      showToast(t("Сертификат выдан"))
     } catch (error) {
-      showToast(error.message || "\u041d\u0435 \u0443\u0434\u0430\u043b\u043e\u0441\u044c \u0432\u044b\u0434\u0430\u0442\u044c \u0441\u0435\u0440\u0442\u0438\u0444\u0438\u043a\u0430\u0442")
+      showToast(error.message || t("Не удалось выдать сертификат"))
     }
   }
 
   async function copyCertificateCode(code) {
     try {
       await navigator.clipboard.writeText(code)
-      showToast("\u041a\u043e\u0434 \u0441\u043a\u043e\u043f\u0438\u0440\u043e\u0432\u0430\u043d")
+      showToast(t("Код скопирован"))
     } catch {
       showToast(code)
     }
@@ -1198,9 +1237,9 @@ export function useZakolyuka() {
       await apiRequest(path, { method: serviceForm.value.id ? 'PATCH' : 'POST', body: payload })
       closeServiceEditor()
       await loadDashboard()
-      showToast('Услуга сохранена')
+      showToast(t('Услуга сохранена'))
     } catch (error) {
-      showToast(error.message || 'Не удалось сохранить услугу')
+      showToast(error.message || t('Не удалось сохранить услугу'))
     }
   }
 
@@ -1208,9 +1247,9 @@ export function useZakolyuka() {
     try {
       await apiRequest(`/services/services/${id}/`, { method: 'DELETE' })
       await loadDashboard()
-      showToast('Услуга скрыта из каталога')
+      showToast(t('Услуга скрыта из каталога'))
     } catch (error) {
-      showToast(error.message || 'Не удалось отключить услугу')
+      showToast(error.message || t('Не удалось отключить услугу'))
     }
   }
 
@@ -1226,21 +1265,21 @@ export function useZakolyuka() {
       await apiRequest(id ? `/schedule/schedule/${id}/` : '/schedule/schedule/', { method: id ? 'PATCH' : 'POST', body: JSON.stringify(payload) })
       await loadDashboard()
       editSchedule()
-      showToast('Рабочее время сохранено')
+      showToast(t('Рабочее время сохранено'))
     } catch (error) {
-      showToast(error.message || 'Не удалось сохранить расписание')
+      showToast(error.message || t('Не удалось сохранить расписание'))
     }
   }
 
   async function removeSchedule(item) {
-    if (!window.confirm("\u0423\u0434\u0430\u043b\u0438\u0442\u044c \u044d\u0442\u043e \u0440\u0430\u0431\u043e\u0447\u0435\u0435 \u0432\u0440\u0435\u043c\u044f? \u0418\u043d\u0442\u0435\u0440\u0432\u0430\u043b \u043d\u0435 \u0431\u0443\u0434\u0435\u0442 \u0432\u043e\u0441\u0441\u0442\u0430\u043d\u043e\u0432\u043b\u0435\u043d.")) return
+    if (!window.confirm(t("Удалить это рабочее время? Интервал не будет восстановлен."))) return
     try {
       await apiRequest(`/schedule/schedule/${item.id}/remove/`, { method: 'DELETE' })
       if (scheduleForm.value.id === item.id) editSchedule()
       await loadDashboard()
-      showToast("\u0418\u043d\u0442\u0435\u0440\u0432\u0430\u043b \u0443\u0434\u0430\u043b\u0451\u043d")
+      showToast(t("Интервал удалён"))
     } catch (error) {
-      showToast(error.message || "\u041d\u0435 \u0443\u0434\u0430\u043b\u043e\u0441\u044c \u0443\u0434\u0430\u043b\u0438\u0442\u044c \u0438\u043d\u0442\u0435\u0440\u0432\u0430\u043b")
+      showToast(error.message || t("Не удалось удалить интервал"))
     }
   }
 
@@ -1250,9 +1289,9 @@ export function useZakolyuka() {
         ? { method: 'DELETE' }
         : { method: 'PATCH', body: JSON.stringify({ is_active: true }) })
       await loadDashboard()
-      showToast(item.is_active ? 'Интервал отключён' : 'Интервал снова активен')
+      showToast(item.is_active ? t('Интервал отключён') : t('Интервал снова активен'))
     } catch (error) {
-      showToast(error.message || 'Не удалось изменить интервал')
+      showToast(error.message || t('Не удалось изменить интервал'))
     }
   }
 
@@ -1267,9 +1306,9 @@ export function useZakolyuka() {
       })
       await loadDashboard()
       exceptionForm.value = { id: '', date: todayDate, is_day_off: true, start_time: '', end_time: '', reason: '' }
-      showToast('Исключение расписания сохранено')
+      showToast(t('Исключение расписания сохранено'))
     } catch (error) {
-      showToast(error.message || 'Не удалось сохранить исключение')
+      showToast(error.message || t('Не удалось сохранить исключение'))
     }
   }
 
@@ -1277,9 +1316,9 @@ export function useZakolyuka() {
     try {
       await apiRequest(`/schedule/exceptions/${id}/`, { method: 'DELETE' })
       await loadDashboard()
-      showToast('Исключение удалено')
+      showToast(t('Исключение удалено'))
     } catch (error) {
-      showToast(error.message || 'Не удалось удалить исключение')
+      showToast(error.message || t('Не удалось удалить исключение'))
     }
   }
 
@@ -1298,7 +1337,7 @@ export function useZakolyuka() {
     if (bookingOpen.value) loadAvailability()
   })
   watch(bookingOpen, (open) => { if (open) loadAvailability() })
-  watch(statsPeriod, () => { loadAnalytics().catch((error) => showToast(error.message || 'Не удалось обновить статистику')) })
+  watch(statsPeriod, () => { loadAnalytics().catch((error) => showToast(error.message || t('Не удалось обновить статистику'))) })
 
   onMounted(async () => {
     const verifyToken = new URLSearchParams(window.location.search).get('verify_email')
@@ -1308,9 +1347,9 @@ export function useZakolyuka() {
           method: 'POST',
           body: JSON.stringify({ token: verifyToken }),
         }, false)
-        showToast(result?.detail || 'Электронная почта подтверждена.')
+        showToast(result?.detail || t('Электронная почта подтверждена.'))
       } catch (error) {
-        showToast(error.message || 'Ссылка подтверждения недействительна или истекла.')
+        showToast(error.message || t('Ссылка подтверждения недействительна или истекла.'))
       }
       const url = new URL(window.location.href)
       url.searchParams.delete('verify_email')
@@ -1359,6 +1398,6 @@ export function useZakolyuka() {
     passwordForm, passwordBusy, passwordError, passwordSuccess, submitPasswordChange, resendVerificationEmail,
     deleteAccountOpen, deleteAccountPassword, deleteAccountBusy, deleteAccountError,
     exportAccountData, openDeleteAccount, closeDeleteAccount, confirmDeleteAccount,
-    studioInfo, landingServices, landingPortfolio, loadPublicLanding, redeemCode, redeemBusy, redeemCertificate,
+    studioInfo, landingForm, landingBusy, saveLanding, landingServices, landingPortfolio, loadPublicLanding, redeemCode, redeemBusy, redeemCertificate,
   }
 }

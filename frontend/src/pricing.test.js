@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('./api', () => ({
   apiRequest: vi.fn(),
@@ -15,8 +15,13 @@ import {
   formatServicePrice,
   mapService,
 } from './useZakolyuka'
+import { setLocale } from './i18n'
 
 describe('service price presentation', () => {
+  beforeEach(() => {
+    setLocale('ru')
+  })
+
   it('formats a single price and a range with the unit', () => {
     expect(formatPriceRange(700, 700)).toBe('700 ₴ · за процедуру')
     expect(formatPriceRange(500, 800, 'за 1 мл')).toBe('500–800 ₴ · за 1 мл')

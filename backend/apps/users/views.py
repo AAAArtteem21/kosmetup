@@ -14,7 +14,7 @@ from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from drf_spectacular.utils import extend_schema
 from rest_framework import generics, status
 from rest_framework.exceptions import ValidationError
-from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.permissions import AllowAny, BasePermission, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
@@ -22,7 +22,7 @@ from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
-from .models import Client
+from .models import Client, StudioProfile
 from .serializers import (
     ClientSerializer,
     EmailVerificationSerializer,
@@ -32,7 +32,9 @@ from .serializers import (
     ProfileUpdateSerializer,
     RegistrationResponseSerializer,
     RegistrationSerializer,
+    STUDIO_EDITABLE_FIELDS,
     StudioInfoSerializer,
+    StudioInfoUpdateSerializer,
 )
 
 logger = logging.getLogger(__name__)
@@ -367,11 +369,48 @@ class ThrottledTokenRefreshView(TokenRefreshView):
     throttle_scope = "auth"
 
 
+class CanEditStudio(BasePermission):
+    def has_permission(self, request, view):
+        return bool(
+            request.user
+            and request.user.is_authenticated
+            and request.user.role == Client.Role.COSMETOLOGIST
+        )
+
+
+def build_studio_info():
+    defaults = dict(settings.STUDIO_INFO)
+    profile = StudioProfile.objects.filter(pk=StudioProfile.SINGLETON_PK).first()
+    if profile is None:
+        info = {field: defaults.get(field, "") for field in STUDIO_EDITABLE_FIELDS}
+    else:
+        info = {field: getattr(profile, field) or "" for field in STUDIO_EDITABLE_FIELDS}
+    info["telegram_bot_username"] = settings.TELEGRAM_BOT_USERNAME
+    return info
+
+
 class StudioInfoView(APIView):
-    permission_classes = (AllowAny,)
+    def get_permissions(self):
+        if self.request.method == "PATCH":
+            return [CanEditStudio()]
+        return [AllowAny()]
 
     @extend_schema(responses=StudioInfoSerializer)
     def get(self, request):
-        info = dict(settings.STUDIO_INFO)
-        info["telegram_bot_username"] = settings.TELEGRAM_BOT_USERNAME
-        return Response(info)
+        return Response(build_studio_info())
+
+    @extend_schema(request=StudioInfoUpdateSerializer, responses=StudioInfoSerializer)
+    def patch(self, request):
+        profile = StudioProfile.objects.filter(pk=StudioProfile.SINGLETON_PK).first()
+        if profile is None:
+            defaults = dict(settings.STUDIO_INFO)
+            profile = StudioProfile(
+                pk=StudioProfile.SINGLETON_PK,
+                **{field: defaults.get(field, "") for field in STUDIO_EDITABLE_FIELDS},
+            )
+        serializer = StudioInfoUpdateSerializer(
+            profile, data=request.data, partial=True
+        )
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(build_studio_info())

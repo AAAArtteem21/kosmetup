@@ -3,7 +3,7 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from django.utils import timezone
 from rest_framework import serializers
 
-from .models import Client
+from .models import Client, StudioProfile
 
 
 class RegistrationSerializer(serializers.ModelSerializer):
@@ -90,6 +90,70 @@ class StudioInfoSerializer(serializers.Serializer):
     working_hours = serializers.CharField(allow_blank=True)
     map_url = serializers.CharField(allow_blank=True)
     telegram_bot_username = serializers.CharField(allow_blank=True)
+    hero_title = serializers.CharField(allow_blank=True)
+    hero_subtitle = serializers.CharField(allow_blank=True)
+    services_title = serializers.CharField(allow_blank=True)
+    services_empty_text = serializers.CharField(allow_blank=True)
+    works_title = serializers.CharField(allow_blank=True)
+    works_lead = serializers.CharField(allow_blank=True)
+    payment_note = serializers.CharField(allow_blank=True)
+
+
+STUDIO_EDITABLE_FIELDS = (
+    "name",
+    "address",
+    "phone",
+    "email",
+    "instagram",
+    "telegram",
+    "working_hours",
+    "map_url",
+    "hero_title",
+    "hero_subtitle",
+    "services_title",
+    "services_empty_text",
+    "works_title",
+    "works_lead",
+    "payment_note",
+)
+
+STUDIO_FIELD_ALIASES = {
+    "hero_text": "hero_subtitle",
+    "hero_copy": "hero_subtitle",
+    "hero_description": "hero_subtitle",
+    "services_empty_message": "services_empty_text",
+    "payment_disclaimer": "payment_note",
+}
+
+
+class StudioInfoUpdateSerializer(serializers.ModelSerializer):
+    email = serializers.EmailField(required=False, allow_blank=True, max_length=254)
+    name = serializers.CharField(required=False, allow_blank=True, max_length=120)
+    address = serializers.CharField(required=False, allow_blank=True, max_length=255)
+    phone = serializers.CharField(required=False, allow_blank=True, max_length=64)
+    instagram = serializers.CharField(required=False, allow_blank=True, max_length=255)
+    telegram = serializers.CharField(required=False, allow_blank=True, max_length=255)
+    working_hours = serializers.CharField(required=False, allow_blank=True, max_length=255)
+    map_url = serializers.CharField(required=False, allow_blank=True, max_length=500)
+    hero_title = serializers.CharField(required=False, allow_blank=True, max_length=160)
+    hero_subtitle = serializers.CharField(required=False, allow_blank=True, max_length=2000)
+    services_title = serializers.CharField(required=False, allow_blank=True, max_length=160)
+    services_empty_text = serializers.CharField(required=False, allow_blank=True, max_length=255)
+    works_title = serializers.CharField(required=False, allow_blank=True, max_length=160)
+    works_lead = serializers.CharField(required=False, allow_blank=True, max_length=300)
+    payment_note = serializers.CharField(required=False, allow_blank=True, max_length=2000)
+
+    class Meta:
+        model = StudioProfile
+        fields = STUDIO_EDITABLE_FIELDS
+
+    def to_internal_value(self, data):
+        if hasattr(data, "copy"):
+            data = data.copy()
+            for alias, field in STUDIO_FIELD_ALIASES.items():
+                if alias in data and field not in data:
+                    data[field] = data.get(alias)
+        return super().to_internal_value(data)
 
 
 class PasswordChangeSerializer(serializers.Serializer):

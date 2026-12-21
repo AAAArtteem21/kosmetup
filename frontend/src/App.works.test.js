@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, nextTick, ref } from 'vue'
 import App from './App.vue'
+import { setLocale } from './i18n'
 
 vi.mock('./useZakolyuka', () => ({
   useZakolyuka: () => globalThis.__mockZakolyuka,
@@ -108,6 +109,10 @@ describe('Works gallery redesign', () => {
   let app
   let container
   let mock
+
+  beforeEach(() => {
+    setLocale('ru')
+  })
 
   function mount(overrides = {}) {
     mock = baseMock(overrides)

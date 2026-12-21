@@ -206,6 +206,99 @@ class AuthenticationTests(APITestCase):
         self.assertIn("address", response.data)
         self.assertIn("working_hours", response.data)
         self.assertIn("telegram_bot_username", response.data)
+        for field in ("hero_title", "hero_subtitle", "services_title", "services_empty_text", "payment_note"):
+            self.assertIn(field, response.data)
+
+    def test_only_cosmetologist_can_update_studio_info(self):
+        payload = {"hero_title": "Название", "hero_subtitle": "Текст", "payment_note": "Оплата после визита"}
+        anonymous = self.client.patch(reverse("studio_info"), payload, format="json")
+        self.assertIn(anonymous.status_code, (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN))
+
+        client = Client.objects.create_user(
+            username="studio-client", email="studio-client@example.com", password=self.password
+        )
+        self.client.force_authenticate(client)
+        forbidden = self.client.patch(reverse("studio_info"), payload, format="json")
+        self.assertEqual(forbidden.status_code, status.HTTP_403_FORBIDDEN)
+        self.client.force_authenticate(None)
+
+    def test_cosmetologist_updates_landing_content_publicly(self):
+        cosmetologist = Client.objects.create_user(
+            username="studio-owner",
+            email="studio-owner@example.com",
+            password=self.password,
+            role=Client.Role.COSMETOLOGIST,
+        )
+        self.client.force_authenticate(cosmetologist)
+        response = self.client.patch(
+            reverse("studio_info"),
+            {
+                "name": "Zakolyuka Studio",
+                "address": "г. Киев, ул. Новая, 2",
+                "phone": "+380 44 111 22 33",
+                "email": "studio@example.com",
+                "instagram": "https://instagram.com/new",
+                "telegram": "https://t.me/new",
+                "working_hours": "Пн–Пт 10:00–19:00",
+                "map_url": "https://maps.example.com/studio",
+                "hero_title": "Забота о коже",
+                "hero_subtitle": "Индивидуальный уход каждый день.",
+                "services_title": "Процедуры",
+                "services_empty_text": "Услуги появятся позже.",
+                "payment_note": "Оплата после процедуры.",
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(response.data["hero_title"], "Забота о коже")
+        self.assertEqual(response.data["hero_subtitle"], "Индивидуальный уход каждый день.")
+        self.assertEqual(response.data["email"], "studio@example.com")
+
+        self.client.force_authenticate(None)
+        public = self.client.get(reverse("studio_info"))
+        self.assertEqual(public.status_code, status.HTTP_200_OK)
+        self.assertEqual(public.data["address"], "г. Киев, ул. Новая, 2")
+        self.assertEqual(public.data["working_hours"], "Пн–Пт 10:00–19:00")
+        self.assertEqual(public.data["hero_subtitle"], "Индивидуальный уход каждый день.")
+        self.assertEqual(public.data["services_title"], "Процедуры")
+        self.assertEqual(public.data["services_empty_text"], "Услуги появятся позже.")
+        self.assertEqual(public.data["payment_note"], "Оплата после процедуры.")
+
+    def test_cosmetologist_can_clear_and_alias_landing_fields(self):
+        cosmetologist = Client.objects.create_user(
+            username="studio-editor",
+            email="studio-editor@example.com",
+            password=self.password,
+            role=Client.Role.COSMETOLOGIST,
+        )
+        self.client.force_authenticate(cosmetologist)
+        response = self.client.patch(
+            reverse("studio_info"),
+            {"hero_text": "Текст через алиас", "payment_disclaimer": "Дисклеймер"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(response.data["hero_subtitle"], "Текст через алиас")
+        self.assertEqual(response.data["payment_note"], "Дисклеймер")
+
+        cleared = self.client.patch(
+            reverse("studio_info"), {"hero_subtitle": "", "map_url": ""}, format="json"
+        )
+        self.assertEqual(cleared.status_code, status.HTTP_200_OK, cleared.data)
+        self.assertEqual(cleared.data["hero_subtitle"], "")
+        self.assertEqual(cleared.data["map_url"], "")
+
+    def test_cosmetologist_studio_update_validates_email(self):
+        cosmetologist = Client.objects.create_user(
+            username="studio-validator",
+            email="studio-validator@example.com",
+            password=self.password,
+            role=Client.Role.COSMETOLOGIST,
+        )
+        self.client.force_authenticate(cosmetologist)
+        response = self.client.patch(reverse("studio_info"), {"email": "not-an-email"}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("email", response.data)
 
     def test_registration_creates_user_and_returns_tokens(self):
         response = self.client.post(
