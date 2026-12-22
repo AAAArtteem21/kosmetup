@@ -3,6 +3,7 @@ from datetime import timedelta
 from pathlib import Path
 import os
 import environ
+from celery.schedules import crontab
 from decouple import config
 from django.core.exceptions import ImproperlyConfigured
 
@@ -266,6 +267,23 @@ else:
         },
     }
 
+# Weekly PostgreSQL dump, executed by the existing Celery worker via beat.
+# Store copies in a private S3/R2 bucket (BACKUP_S3_BUCKET) or in a persistent
+# volume mounted at BACKUP_DIR. When S3 is configured, local copies are removed
+# unless BACKUP_KEEP_LOCAL=True.
+BACKUP_S3_BUCKET = env("BACKUP_S3_BUCKET", default="").strip()
+BACKUP_S3_PREFIX = env("BACKUP_S3_PREFIX", default="zakolyuka").strip().strip("/")
+BACKUP_S3_ENDPOINT_URL = (
+    env("BACKUP_S3_ENDPOINT_URL", default="").strip() or AWS_S3_ENDPOINT_URL
+)
+BACKUP_S3_REGION_NAME = (
+    env("BACKUP_S3_REGION_NAME", default="").strip()
+    or env("AWS_S3_REGION_NAME", default="").strip()
+)
+BACKUP_DIR = env("BACKUP_DIR", default="").strip()
+BACKUP_RETENTION_DAYS = env.int("BACKUP_RETENTION_DAYS", default=56)
+BACKUP_KEEP_LOCAL = env.bool("BACKUP_KEEP_LOCAL", default=False)
+
 EMAIL_BACKEND = env(
     "EMAIL_BACKEND",
     default="django.core.mail.backends.console.EmailBackend",
@@ -307,6 +325,10 @@ CELERY_BEAT_SCHEDULE = {
     "create-booking-reminders-every-5-minutes": {
         "task": "apps.notifications.tasks.create_booking_reminders",
         "schedule": 300.0,
+    },
+    "create-weekly-database-backup": {
+        "task": "apps.users.tasks.create_database_backup",
+        "schedule": crontab(hour=3, minute=0, day_of_week="monday"),
     },
 }
 
