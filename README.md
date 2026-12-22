@@ -168,7 +168,10 @@ AWS_SECRET_ACCESS_KEY=<секрет>
 ```env
 BACKUP_DIR=/app/backups
 BACKUP_RETENTION_DAYS=56
+RAILWAY_RUN_UID=0
 ```
+
+`RAILWAY_RUN_UID=0` нужен потому, что образ backend запускается от пользователя `app`, а Railway монтирует volume с правами root — без этой переменной запись дампа завершится ошибкой `Permission denied`.
 
 Тогда в volume хранятся последние 56 дней дампов (около 8 недельных копий), старые удаляются автоматически.
 
