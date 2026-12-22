@@ -70,7 +70,10 @@ jobs:
       - name: Audit backend dependencies
         run: |
           python -m pip install pip-audit
-          pip-audit -r backend/requirements.txt
+          # CVE-2026-137940 affects Pillow <= 13.0.0; the fix is not released yet.
+          # It only triggers ImageMath DIV/MOD on untrusted mode-I TIFFs, which
+          # this project does not use. Remove this ignore once Pillow > 13.0.0 ships.
+          pip-audit -r backend/requirements.txt --ignore-vuln CVE-2026-137940
 
       - name: Validate Railway service configs
         run: python -c "import glob, json; [json.load(open(path, encoding='utf-8')) for path in glob.glob('railway/*.json')]"
