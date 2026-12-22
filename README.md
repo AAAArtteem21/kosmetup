@@ -84,6 +84,7 @@ docker compose exec web python manage.py createsuperuser
 | `api` | GitHub repo, Dockerfile | `/railway/api.json` | публичный домен, pre-deploy `migrate` |
 | `worker` | GitHub repo, Dockerfile | `/railway/worker.json` | без публичного домена |
 | `beat` | GitHub repo, Dockerfile | `/railway/beat.json` | ровно 1 реплика, без публичного домена |
+| `backup` | GitHub repo, Dockerfile | `/railway/backup.json` | еженедельный cron, volume `/backups` или S3 |
 | `frontend` | Railway Website | не требуется | Root Directory: `frontend`, build: `npm ci && npm run build`, output: `dist` |
 | `Postgres` | Railway PostgreSQL | — | переменная `DATABASE_URL` |
 | `Redis` | Railway Redis | — | переменная `REDIS_URL` |
@@ -138,7 +139,36 @@ DATABASE_URL="postgresql://..." BACKUP_S3_BUCKET="zakolyuka-backups" \
 DATABASE_URL="postgresql://..." ./scripts/restore.sh --confirm backups/zakolyuka-db-20260101T020000Z.dump
 ```
 
-Для запуска нужны `pg_dump`/`pg_restore` (клиент PostgreSQL 17) и `aws` CLI при загрузке в S3. Запускайте backup по расписанию (Railway Cron или GitHub Actions) с хранением 14–30 дней, включите versioning/lifecycle для bucket с медиа и минимум раз в месяц проверяйте восстановление на отдельной базе. Для локального `MEDIA_ROOT` архив медиа восстанавливается командой `tar -C "$(dirname "$MEDIA_ROOT")" -xzf backups/zakolyuka-media-*.tar.gz`.
+Для запуска нужны `pg_dump`/`pg_restore` (клиент PostgreSQL 17) и `aws` CLI при загрузке в S3. Ниже описано, как включить автоматический еженедельный дамп в Railway; для локального `MEDIA_ROOT` архив медиа восстанавливается командой `tar -C "$(dirname "$MEDIA_ROOT")" -xzf backups/zakolyuka-media-*.tar.gz`.
+
+#### Еженедельный бэкап на Railway
+
+В репозитории есть готовый cron-сервис `backup` (`railway/backup.json`, образ `backup/Dockerfile`). Он запускается **каждый понедельник в 03:00 UTC**, делает `pg_dump` и либо сохраняет дамп в volume `/backups`, либо загружает его в S3-совместимое хранилище.
+
+Создайте в Railway ещё один сервис из этого же GitHub-репозитория:
+
+- **Config File**: `/railway/backup.json`
+- **Root Directory**: не задавайте
+- **Public domain**: не нужен
+- **Volume**: добавьте volume и смонтируйте его в `/backups` (если не используете S3)
+- **Variables**:
+  ```env
+  DATABASE_URL=${{Postgres.DATABASE_URL}}
+  BACKUP_DIR=/backups
+  BACKUP_RETENTION_DAYS=56
+
+  # Необязательно: копия вне Railway (рекомендуется)
+  BACKUP_S3_BUCKET=<приватный bucket>
+  BACKUP_S3_PREFIX=production
+  BACKUP_S3_ENDPOINT_URL=<endpoint для R2/другого S3, для AWS не нужен>
+  AWS_ACCESS_KEY_ID=<ключ>
+  AWS_SECRET_ACCESS_KEY=<секрет>
+  AWS_DEFAULT_REGION=<регион или auto для R2>
+  ```
+
+После первого деплоя запустите сервис вручную (Redeploy) и проверьте логи: должны появиться строки `Database backup written to ...` и, при настроенном S3, `Backups uploaded to ...`. Дальше Railway будет запускать его по расписанию.
+
+По умолчанию локально хранятся дампы за последние **56 дней** (около 8 недельных копий). При загрузке в S3 локальная копия удаляется; чтобы оставить её, задайте `KEEP_LOCAL_BACKUPS=true`. Для S3 настройте lifecycle/versioning и срок хранения 30–90 дней. Бэкапы содержат персональные данные — используйте приватный bucket с шифрованием, а не публичный bucket для медиа.
 
 ## Проверки и CI/CD
 
